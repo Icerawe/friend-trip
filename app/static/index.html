@@ -43,6 +43,7 @@ p{margin:0}
 .tabs{display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap}
 .tab{flex:1 1 0;min-width:96px;font:700 15px var(--display);padding:10px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s}
 .tab[aria-selected="true"]{background:var(--sun)}
+.tab.ico{flex:0 0 auto;min-width:0;width:52px;padding:8px 0;display:inline-flex;align-items:center;justify-content:center}
 .tab:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
 .tab:focus-visible,.btn:focus-visible,.opt:focus-visible,.seg label:focus-within,.in:focus-visible,.num:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
 .demo{font-size:13px;color:var(--muted);background:var(--soft);border:2px dashed var(--muted);border-radius:12px;padding:6px 12px}
@@ -59,9 +60,9 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
   </div>
   <nav class="tabs" role="tablist" aria-label="หน้าจอ">
     <button class="tab" role="tab" id="t-play" data-tab="play" aria-selected="true">โหวต</button>
-    <button class="tab" role="tab" id="t-rule" data-tab="rule" aria-selected="false">กติกา</button>
     <button class="tab" role="tab" id="t-bill" data-tab="bill" aria-selected="false">คิดเงิน</button>
-    <button class="tab" role="tab" id="t-admin" data-tab="admin" aria-selected="false">แอดมิน</button>
+    <button class="tab ico" role="tab" id="t-rule" data-tab="rule" aria-selected="false" aria-label="กติกา" title="กติกา"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
+    <button class="tab ico" role="tab" id="t-admin" data-tab="admin" aria-selected="false" aria-label="แอดมิน" title="แอดมิน"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </nav>
   <p class="demo" id="status" role="status" hidden></p>
 </header>
@@ -781,7 +782,7 @@ function summaryHtml(){
   var B=L.bill,rows=B.summary.filter(function(s){return s.involved});
   if(!rows.length)return '';
   var me=B.summary.filter(function(s){return s.id===B.me})[0];
-  var h='<section class="card"><h2>สรุปท้ายทริป</h2><p class="note" style="margin:-4px 0 8px">รวม '+B.expenses.length+' รายการ · '+baht(B.total)+' บาท</p>'
+  var h='<section class="card"><h2>สรุปยอด</h2><p class="note" style="margin:-4px 0 8px">รวม '+B.expenses.length+' รายการ · '+baht(B.total)+' บาท</p>'
     +'<table class="btab"><thead><tr><th>ชื่อ</th><th>จ่ายไป</th><th>ส่วนของตัวเอง</th><th>สุทธิ</th></tr></thead><tbody>'
     +rows.map(function(s){return '<tr><td>'+(s.confirmed?'✓ ':'')+esc(pName(s.id))+(s.id===B.me?' (คุณ)':'')+'</td><td>'+baht(s.paid)+'</td><td>'+baht(s.owe)+'</td><td><span class="chip '+(s.net<0?'neg':'pos')+'">'+(s.net>0?'+':'')+baht(s.net)+'</span></td></tr>'}).join('')
     +'</tbody></table><p class="note">+ ได้เงินคืน · − ต้องจ่ายเพิ่ม · ✓ ยืนยันแล้ว ('+rows.filter(function(s){return s.confirmed}).length+'/'+rows.length+')</p>';

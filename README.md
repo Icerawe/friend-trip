@@ -106,7 +106,7 @@ app/
   main.py               API ทั้งหมด (`app.main:app`; start: `python -m app` → `__main__.py`)
   schema.sql            ตารางและ migration (idempotent)
   data/roles.json       seed ตัวละคร 15 ตัว
-  static/index.html     หน้าเว็บ 4 แท็บ: โหวต / กติกา / คิดเงิน / แอดมิน
+  static/index.html     หน้าเว็บ 4 แท็บ: โหวต / คิดเงิน / กติกา (ไอคอน i) / แอดมิน (ไอคอนเฟือง)
   static/css/tokens.css design tokens กลาง (theme `sticker`, ห้ามแก้ — ดู skill webapp-theme)
   static/images/        รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ) — serve ที่ /images
   static/images/icons/  ไอคอน Home Screen + manifest
