@@ -41,7 +41,7 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 
 ## ฐานข้อมูล
 
-DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`webapp/.claude/skills/webapp-db`)
+DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
 
 > ตาราง `tripvote.tv_*` เดิมเก็บไว้เป็น backup หลังย้ายข้อมูลมาตารางใหม่ (2026-12-09) — ลบได้เมื่อ deploy เวอร์ชันใหม่และตรวจแล้ว
 

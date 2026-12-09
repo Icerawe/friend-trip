@@ -1,0 +1,145 @@
+/* ==========================================================================
+   webapp design tokens — canonical copy: ~/.claude/skills/webapp-theme/tokens.css
+   Copy (do not edit) into <app>/app/static/css/tokens.css. App-specific
+   overrides go in the app's own CSS *after* this file.
+
+   Pick a theme on <html data-theme="...">:
+     sticker  "Sticker Book" — playful party/game apps (trip-vote)
+     ops      "Ledger"       — operation / back-office tools, dense data (rental)
+     info     "Paper"        — public info & content sites (firepath, badminton-rank)
+
+   Every color has an "-rgb" triplet so alpha works everywhere:
+     color: rgb(var(--wa-text-rgb) / .6)        (plain CSS)
+     'rgb(var(--wa-text-rgb) / <alpha-value>)'  (Tailwind config)
+   ========================================================================== */
+
+:root {
+  /* ---- spacing (4px grid) ---- */
+  --wa-space-1: 4px;  --wa-space-2: 8px;  --wa-space-3: 12px; --wa-space-4: 16px;
+  --wa-space-5: 24px; --wa-space-6: 32px; --wa-space-7: 48px; --wa-space-8: 64px;
+
+  /* ---- type scale ---- */
+  --wa-text-xs: 12px; --wa-text-sm: 14px; --wa-text-md: 16px; --wa-text-lg: 18px;
+  --wa-text-xl: 22px; --wa-text-2xl: 28px; --wa-text-3xl: 36px;
+  --wa-leading: 1.55;
+  --wa-weight-regular: 400; --wa-weight-medium: 500; --wa-weight-bold: 700;
+
+  /* ---- layout ---- */
+  --wa-max-width: 1120px;
+  --wa-focus-ring: 0 0 0 3px rgb(var(--wa-primary-rgb) / .35);
+  --wa-transition: .15s ease;
+
+  /* ---- fonts (load via <link>, see SKILL.md) ---- */
+  --wa-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   Shared look for ops + info: same ink, same font, same scales.
+   They differ in surface temperature, accent, density and roundness.
+   -------------------------------------------------------------------------- */
+[data-theme="ops"], [data-theme="info"] {
+  --wa-font-body: 'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
+  --wa-font-display: var(--wa-font-body);
+  --wa-text-rgb: 27 42 78;          /* #1B2A4E navy ink */
+  --wa-on-primary-rgb: 255 255 255;
+  --wa-surface-rgb: 255 255 255;
+  --wa-border-width: 1px;
+}
+
+/* ---- ops · "Ledger": cool, dense, quiet; blue accent ---- */
+[data-theme="ops"] {
+  --wa-bg-rgb: 243 245 248;          /* #F3F5F8 */
+  --wa-surface-2-rgb: 238 241 245;   /* #EEF1F5 */
+  --wa-border-rgb: 220 225 232;      /* #DCE1E8 */
+  --wa-border-strong-rgb: 196 203 214;
+  --wa-muted-rgb: 86 96 122;         /* #56607A */
+  --wa-subtle-rgb: 139 147 167;      /* #8B93A7 */
+  --wa-primary-rgb: 47 107 237;      /* #2F6BED */
+  --wa-primary-strong-rgb: 31 85 199;
+  --wa-primary-soft-rgb: 230 238 253;
+  --wa-success-rgb: 14 159 110;   --wa-success-soft-rgb: 225 245 238;
+  --wa-warning-rgb: 180 83 9;     --wa-warning-soft-rgb: 253 241 226;
+  --wa-danger-rgb: 220 38 38;     --wa-danger-soft-rgb: 253 232 232;
+  --wa-radius-sm: 6px; --wa-radius-md: 10px; --wa-radius-lg: 14px; --wa-radius-pill: 999px;
+  --wa-shadow-card: 0 1px 2px rgb(27 42 78 / .06);
+  --wa-shadow-pop: 0 8px 24px rgb(27 42 78 / .12);
+  --wa-text-base: var(--wa-text-sm);
+}
+
+/* ---- info · "Paper": warm paper, airy, terracotta accent ---- */
+[data-theme="info"] {
+  --wa-bg-rgb: 251 247 242;          /* #FBF7F2 */
+  --wa-surface-2-rgb: 244 238 230;   /* #F4EEE6 */
+  --wa-border-rgb: 237 228 216;      /* #EDE4D8 */
+  --wa-border-strong-rgb: 217 196 176;
+  --wa-muted-rgb: 91 102 131;        /* #5B6683 */
+  --wa-subtle-rgb: 149 156 176;      /* #959CB0 */
+  --wa-primary-rgb: 184 92 62;       /* #B85C3E terracotta (AA on white) */
+  --wa-primary-strong-rgb: 150 73 47;
+  --wa-primary-soft-rgb: 252 237 230;
+  --wa-success-rgb: 19 128 92;    --wa-success-soft-rgb: 226 243 236;
+  --wa-warning-rgb: 161 92 7;     --wa-warning-soft-rgb: 252 240 222;
+  --wa-danger-rgb: 201 55 44;     --wa-danger-soft-rgb: 252 232 230;
+  --wa-radius-sm: 8px; --wa-radius-md: 14px; --wa-radius-lg: 20px; --wa-radius-pill: 999px;
+  --wa-shadow-card: 0 1px 2px rgb(27 42 78 / .04), 0 8px 24px rgb(27 42 78 / .06);
+  --wa-shadow-pop: 0 12px 32px rgb(27 42 78 / .14);
+  --wa-text-base: var(--wa-text-md);
+}
+
+/* ---- sticker · "Sticker Book": cream paper, thick ink outlines, hard offset shadows ---- */
+[data-theme="sticker"] {
+  --wa-font-body: 'Noto Sans Thai Looped', 'Sarabun', system-ui, sans-serif;
+  --wa-font-display: 'Mali', 'Noto Sans Thai Looped', system-ui, sans-serif;
+  --wa-bg-rgb: 251 246 234;          /* #FBF6EA paper */
+  --wa-surface-rgb: 255 255 255;
+  --wa-surface-2-rgb: 243 234 211;   /* #F3EAD3 */
+  --wa-text-rgb: 59 42 34;           /* #3B2A22 ink */
+  --wa-border-rgb: 59 42 34;         /* outlines are ink */
+  --wa-border-strong-rgb: 59 42 34;
+  --wa-muted-rgb: 122 102 89;        /* #7A6659 */
+  --wa-subtle-rgb: 160 142 128;
+  --wa-primary-rgb: 255 201 60;      /* #FFC93C sun */
+  --wa-primary-strong-rgb: 240 176 20;
+  --wa-primary-soft-rgb: 255 241 200;
+  --wa-on-primary-rgb: 59 42 34;
+  --wa-success-rgb: 111 211 181;  --wa-success-soft-rgb: 222 246 238;   /* mint */
+  --wa-warning-rgb: 255 157 184;  --wa-warning-soft-rgb: 255 232 239;   /* pink */
+  --wa-danger-rgb: 242 96 79;     --wa-danger-soft-rgb: 253 226 222;    /* tomato */
+  --wa-border-width: 3px;
+  --wa-radius-sm: 10px; --wa-radius-md: 16px; --wa-radius-lg: 22px; --wa-radius-pill: 999px;
+  --wa-shadow-card: 0 4px 0 rgb(var(--wa-text-rgb));
+  --wa-shadow-pop: 0 6px 0 rgb(var(--wa-text-rgb));
+  --wa-text-base: var(--wa-text-md);
+}
+
+/* ---- resolved colors (same names for every theme) ---- */
+[data-theme] {
+  --wa-bg: rgb(var(--wa-bg-rgb));
+  --wa-surface: rgb(var(--wa-surface-rgb));
+  --wa-surface-2: rgb(var(--wa-surface-2-rgb));
+  --wa-border: rgb(var(--wa-border-rgb));
+  --wa-border-strong: rgb(var(--wa-border-strong-rgb));
+  --wa-text: rgb(var(--wa-text-rgb));
+  --wa-muted: rgb(var(--wa-muted-rgb));
+  --wa-subtle: rgb(var(--wa-subtle-rgb));
+  --wa-primary: rgb(var(--wa-primary-rgb));
+  --wa-primary-strong: rgb(var(--wa-primary-strong-rgb));
+  --wa-primary-soft: rgb(var(--wa-primary-soft-rgb));
+  --wa-on-primary: rgb(var(--wa-on-primary-rgb));
+  --wa-success: rgb(var(--wa-success-rgb));   --wa-success-soft: rgb(var(--wa-success-soft-rgb));
+  --wa-warning: rgb(var(--wa-warning-rgb));   --wa-warning-soft: rgb(var(--wa-warning-soft-rgb));
+  --wa-danger: rgb(var(--wa-danger-rgb));     --wa-danger-soft: rgb(var(--wa-danger-soft-rgb));
+  color-scheme: light;
+}
+
+/* ---- minimal base (safe to keep; apps style the rest) ---- */
+[data-theme] body {
+  margin: 0;
+  background: var(--wa-bg);
+  color: var(--wa-text);
+  font-family: var(--wa-font-body);
+  font-size: var(--wa-text-base);
+  line-height: var(--wa-leading);
+  -webkit-text-size-adjust: 100%;
+}
+[data-theme] :focus-visible { outline: none; box-shadow: var(--wa-focus-ring); }
