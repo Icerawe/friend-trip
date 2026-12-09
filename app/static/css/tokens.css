@@ -6,7 +6,8 @@
    Pick a theme on <html data-theme="...">:
      sticker  "Sticker Book" — playful party/game apps (trip-vote)
      ops      "Ledger"       — operation / back-office tools, dense data (rental)
-     info     "Paper"        — public info & content sites (firepath, badminton-rank)
+     tide     "Tide"         — public info, calculators, charts; calm blue (firepath)
+     reef     "Reef"         — community / sports / social info; teal + coral (badminton-rank)
 
    Every color has an "-rgb" triplet so alpha works everywhere:
      color: rgb(var(--wa-text-rgb) / .6)        (plain CSS)
@@ -34,13 +35,12 @@
 }
 
 /* --------------------------------------------------------------------------
-   Shared look for ops + info: same ink, same font, same scales.
-   They differ in surface temperature, accent, density and roundness.
+   Shared look for ops + tide + reef: same font, same scales, 1px borders,
+   white cards. They differ in ink, accent, surface tint, density, roundness.
    -------------------------------------------------------------------------- */
-[data-theme="ops"], [data-theme="info"] {
+[data-theme="ops"], [data-theme="tide"], [data-theme="reef"] {
   --wa-font-body: 'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
   --wa-font-display: var(--wa-font-body);
-  --wa-text-rgb: 27 42 78;          /* #1B2A4E navy ink */
   --wa-on-primary-rgb: 255 255 255;
   --wa-surface-rgb: 255 255 255;
   --wa-border-width: 1px;
@@ -48,6 +48,7 @@
 
 /* ---- ops · "Ledger": cool, dense, quiet; blue accent ---- */
 [data-theme="ops"] {
+  --wa-text-rgb: 27 42 78;           /* #1B2A4E navy ink */
   --wa-bg-rgb: 243 245 248;          /* #F3F5F8 */
   --wa-surface-2-rgb: 238 241 245;   /* #EEF1F5 */
   --wa-border-rgb: 220 225 232;      /* #DCE1E8 */
@@ -66,23 +67,52 @@
   --wa-text-base: var(--wa-text-sm);
 }
 
-/* ---- info · "Paper": warm paper, airy, terracotta accent ---- */
-[data-theme="info"] {
-  --wa-bg-rgb: 251 247 242;          /* #FBF7F2 */
-  --wa-surface-2-rgb: 244 238 230;   /* #F4EEE6 */
-  --wa-border-rgb: 237 228 216;      /* #EDE4D8 */
-  --wa-border-strong-rgb: 217 196 176;
-  --wa-muted-rgb: 91 102 131;        /* #5B6683 */
-  --wa-subtle-rgb: 149 156 176;      /* #959CB0 */
-  --wa-primary-rgb: 184 92 62;       /* #B85C3E terracotta (AA on white) */
-  --wa-primary-strong-rgb: 150 73 47;
-  --wa-primary-soft-rgb: 252 237 230;
-  --wa-success-rgb: 19 128 92;    --wa-success-soft-rgb: 226 243 236;
+/* ---- tide · "Tide": navy → ocean blue → sky; calm, trustworthy, chart-friendly ----
+   palette: #16365C navy · #0A66A8 ocean · #4FC3E0 sky · #9BE0F0 mist        */
+[data-theme="tide"] {
+  --wa-text-rgb: 22 54 92;           /* #16365C navy ink */
+  --wa-bg-rgb: 244 249 252;          /* #F4F9FC */
+  --wa-surface-2-rgb: 232 244 249;   /* #E8F4F9 */
+  --wa-border-rgb: 211 230 239;      /* #D3E6EF */
+  --wa-border-strong-rgb: 170 203 222;
+  --wa-muted-rgb: 74 101 133;        /* #4A6585 */
+  --wa-subtle-rgb: 130 153 178;      /* #8299B2 */
+  --wa-primary-rgb: 10 102 168;      /* #0A66A8 ocean (6.0:1 with white) */
+  --wa-primary-strong-rgb: 8 80 138; /* #08508A */
+  --wa-primary-soft-rgb: 226 243 249;/* #E2F3F9 */
+  --wa-accent-rgb: 79 195 224;       /* #4FC3E0 sky — fills/charts only, not text */
+  --wa-accent-soft-rgb: 155 224 240; /* #9BE0F0 mist */
+  --wa-success-rgb: 15 117 83;    --wa-success-soft-rgb: 226 243 236;
   --wa-warning-rgb: 161 92 7;     --wa-warning-soft-rgb: 252 240 222;
-  --wa-danger-rgb: 201 55 44;     --wa-danger-soft-rgb: 252 232 230;
-  --wa-radius-sm: 8px; --wa-radius-md: 14px; --wa-radius-lg: 20px; --wa-radius-pill: 999px;
-  --wa-shadow-card: 0 1px 2px rgb(27 42 78 / .04), 0 8px 24px rgb(27 42 78 / .06);
-  --wa-shadow-pop: 0 12px 32px rgb(27 42 78 / .14);
+  --wa-danger-rgb: 192 57 43;     --wa-danger-soft-rgb: 253 231 228;
+  --wa-radius-sm: 8px; --wa-radius-md: 12px; --wa-radius-lg: 18px; --wa-radius-pill: 999px;
+  --wa-shadow-card: 0 1px 2px rgb(22 54 92 / .05), 0 6px 20px rgb(22 54 92 / .06);
+  --wa-shadow-pop: 0 12px 32px rgb(22 54 92 / .14);
+  --wa-text-base: var(--wa-text-md);
+}
+
+/* ---- reef · "Reef": deep teal ink, coral accent, blush + seagrass; warm & social ----
+   palette: #0F4C5C teal · #FF8A80 coral · #FFC4BC blush · #97C1B8 seagrass   */
+[data-theme="reef"] {
+  --wa-text-rgb: 15 76 92;           /* #0F4C5C deep teal ink */
+  --wa-bg-rgb: 255 248 245;          /* #FFF8F5 */
+  --wa-surface-2-rgb: 255 236 231;   /* #FFECE7 */
+  --wa-border-rgb: 245 220 213;      /* #F5DCD5 */
+  --wa-border-strong-rgb: 226 190 180;
+  --wa-muted-rgb: 78 111 120;        /* #4E6F78 */
+  --wa-subtle-rgb: 125 151 158;      /* #7D979E */
+  --wa-primary-rgb: 255 138 128;     /* #FF8A80 coral — a FILL; text on it = on-primary */
+  --wa-primary-strong-rgb: 184 63 53;/* #B83F35 deep coral — use for coral TEXT/links */
+  --wa-primary-soft-rgb: 255 228 223;/* #FFE4DF */
+  --wa-on-primary-rgb: 11 58 70;     /* #0B3A46 (5.4:1 on coral) */
+  --wa-accent-rgb: 151 193 184;      /* #97C1B8 seagrass — fills/charts only */
+  --wa-accent-soft-rgb: 255 196 188; /* #FFC4BC blush */
+  --wa-success-rgb: 46 117 102;   --wa-success-soft-rgb: 228 241 238;
+  --wa-warning-rgb: 154 91 11;    --wa-warning-soft-rgb: 252 240 222;
+  --wa-danger-rgb: 192 57 43;     --wa-danger-soft-rgb: 253 231 228;
+  --wa-radius-sm: 10px; --wa-radius-md: 14px; --wa-radius-lg: 20px; --wa-radius-pill: 999px;
+  --wa-shadow-card: 0 1px 2px rgb(15 76 92 / .05), 0 8px 24px rgb(15 76 92 / .07);
+  --wa-shadow-pop: 0 12px 32px rgb(15 76 92 / .15);
   --wa-text-base: var(--wa-text-md);
 }
 
@@ -126,6 +156,8 @@
   --wa-primary-strong: rgb(var(--wa-primary-strong-rgb));
   --wa-primary-soft: rgb(var(--wa-primary-soft-rgb));
   --wa-on-primary: rgb(var(--wa-on-primary-rgb));
+  --wa-accent: rgb(var(--wa-accent-rgb, var(--wa-primary-rgb)));
+  --wa-accent-soft: rgb(var(--wa-accent-soft-rgb, var(--wa-primary-soft-rgb)));
   --wa-success: rgb(var(--wa-success-rgb));   --wa-success-soft: rgb(var(--wa-success-soft-rgb));
   --wa-warning: rgb(var(--wa-warning-rgb));   --wa-warning-soft: rgb(var(--wa-warning-soft-rgb));
   --wa-danger: rgb(var(--wa-danger-rgb));     --wa-danger-soft: rgb(var(--wa-danger-soft-rgb));
