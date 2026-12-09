@@ -17,5 +17,7 @@ services:
         sync: false
       - key: DB_NAME
         value: postgres
+      - key: DB_SCHEMA
+        value: tripvote
       - key: ADMIN_KEY
         sync: false

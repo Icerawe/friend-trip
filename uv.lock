@@ -475,6 +475,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
+    { name = "python-dotenv" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -483,6 +484,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.166.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "psycopg-pool", specifier = ">=3.3.4" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
 

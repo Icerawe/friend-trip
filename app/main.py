@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psycopg
+from dotenv import load_dotenv
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +30,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")  # local dev; on Render the env vars are already set (not overridden)
 COOKIE = "tv_token"
 ORIGINAL9 = ["guide", "loan", "rider", "diplomat", "doctor", "foodie", "guard", "local", "beggar"]
 MAX_PHOTO = 3 * 1024 * 1024
@@ -39,8 +41,6 @@ PIN_MAX_FAILS, PIN_LOCK_MINUTES = 5, 5
 
 
 def conninfo() -> str:
-    if url := os.environ.get("DATABASE_URL"):
-        return url
     return make_conninfo(
         host=os.environ["DB_HOST"],
         port=os.environ.get("DB_PORT", "5432"),
@@ -78,14 +78,14 @@ def migrate() -> None:
         roles = json.loads((ROOT / "roles.json").read_text())["roles"]
         for i, r in enumerate(roles):
             c.execute(
-                """INSERT INTO tv_roles (id, name_m, name_f, count, enabled, duty, sort)
+                """INSERT INTO roles (id, name_m, name_f, count, enabled, duty, sort)
                    VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
                 (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i),
             )
         with c.cursor() as cur:
             # Polls left by the older admin-driven reveal flow, or that were complete before auto-close existed.
-            cur.execute("UPDATE tv_polls SET status = 'closed' WHERE status = 'reveal'")
-            cur.execute("SELECT id FROM tv_polls WHERE status = 'open'")
+            cur.execute("UPDATE polls SET status = 'closed' WHERE status = 'reveal'")
+            cur.execute("SELECT id FROM polls WHERE status = 'open'")
             for p in cur.fetchall():
                 finish_if_complete(cur, p["id"])
 
@@ -122,13 +122,13 @@ def find_me(cur, token: str | None):
         tok = uuid.UUID(token or "")
     except ValueError:
         return None
-    cur.execute("SELECT * FROM tv_players WHERE token = %s", (tok,))
+    cur.execute("SELECT * FROM players WHERE token = %s", (tok,))
     return cur.fetchone()
 
 
 def lock(cur, mode: str = "UPDATE") -> dict:
     """Global lock on the settings row: joins, role edits and poll transitions run one at a time."""
-    cur.execute(f"SELECT * FROM tv_room WHERE id = 1 FOR {mode}")
+    cur.execute(f"SELECT * FROM room WHERE id = 1 FOR {mode}")
     return cur.fetchone()
 
 
@@ -136,7 +136,7 @@ def free_slots(cur) -> list[str]:
     """One entry per undrawn slot of each enabled role (CHANGELOG rule 2)."""
     cur.execute(
         """SELECT r.id, r.count - count(p.id) AS free
-           FROM tv_roles r LEFT JOIN tv_players p ON p.role_id = r.id
+           FROM roles r LEFT JOIN players p ON p.role_id = r.id
            WHERE r.enabled GROUP BY r.id, r.sort ORDER BY r.sort"""
     )
     return [row["id"] for row in cur.fetchall() for _ in range(max(0, row["free"]))]
@@ -151,43 +151,43 @@ def today_scores(cur) -> tuple[str, dict[str, int]]:
     New numbers are drawn only when no poll is open; while one is open, the previous
     day's scores carry over so a vote never changes weight halfway through.
     """
-    cur.execute(f"SELECT EXISTS (SELECT 1 FROM tv_daily_scores WHERE day = {TODAY}) AS x")
+    cur.execute(f"SELECT EXISTS (SELECT 1 FROM daily_scores WHERE day = {TODAY}) AS x")
     if not cur.fetchone()["x"]:
-        cur.execute("SELECT max(day) AS d FROM tv_daily_scores")
+        cur.execute("SELECT max(day) AS d FROM daily_scores")
         last = cur.fetchone()["d"]
-        cur.execute("SELECT EXISTS (SELECT 1 FROM tv_polls WHERE status = 'open') AS x")
+        cur.execute("SELECT EXISTS (SELECT 1 FROM polls WHERE status = 'open') AS x")
         if cur.fetchone()["x"] and last:
             cur.execute(
-                f"""INSERT INTO tv_daily_scores (day, role_id, score)
-                    SELECT {TODAY}, role_id, score FROM tv_daily_scores WHERE day = %s
+                f"""INSERT INTO daily_scores (day, role_id, score)
+                    SELECT {TODAY}, role_id, score FROM daily_scores WHERE day = %s
                     ON CONFLICT DO NOTHING""",
                 (last,),
             )
         # first day ever, a carried-over set missing a role, or nothing open: draw in -N..+N
         cur.execute(
-            f"""INSERT INTO tv_daily_scores (day, role_id, score)
+            f"""INSERT INTO daily_scores (day, role_id, score)
                 SELECT {TODAY}, r.id, floor(random() * (2 * m.score_range + 1))::int - m.score_range
-                FROM tv_roles r CROSS JOIN tv_room m WHERE m.id = 1
+                FROM roles r CROSS JOIN room m WHERE m.id = 1
                 ON CONFLICT DO NOTHING"""
         )
     cur.execute(f"SELECT {TODAY} AS day")
     day = cur.fetchone()["day"]
-    cur.execute("SELECT role_id, score FROM tv_daily_scores WHERE day = %s", (day,))
+    cur.execute("SELECT role_id, score FROM daily_scores WHERE day = %s", (day,))
     return day.isoformat(), {r["role_id"]: r["score"] for r in cur.fetchall()}
 
 
 def held_roles(cur) -> set[str]:
-    cur.execute("SELECT DISTINCT role_id FROM tv_players")
+    cur.execute("SELECT DISTINCT role_id FROM players")
     return {r["role_id"] for r in cur.fetchall()}
 
 
 def active_poll(cur) -> dict | None:
-    cur.execute("SELECT * FROM tv_polls WHERE status <> 'closed'")
+    cur.execute("SELECT * FROM polls WHERE status <> 'closed'")
     return cur.fetchone()
 
 
 def get_poll(cur, pid: int) -> dict:
-    cur.execute("SELECT * FROM tv_polls WHERE id = %s", (pid,))
+    cur.execute("SELECT * FROM polls WHERE id = %s", (pid,))
     poll = cur.fetchone()
     if not poll:
         raise err(404, "ไม่มีเรื่องนี้")
@@ -195,7 +195,7 @@ def get_poll(cur, pid: int) -> dict:
 
 
 def vote_count(cur, pid: int) -> int:
-    cur.execute("SELECT count(*) AS n FROM tv_votes WHERE poll_id = %s", (pid,))
+    cur.execute("SELECT count(*) AS n FROM votes WHERE poll_id = %s", (pid,))
     return cur.fetchone()["n"]
 
 
@@ -207,11 +207,11 @@ def options_editable(cur, poll: dict) -> None:
 
 def finish_poll(cur, pid: int) -> None:
     """Close an open poll and fix its result: shuffled card order, tie-break seed, unused role slots."""
-    cur.execute("SELECT id FROM tv_votes WHERE poll_id = %s", (pid,))
+    cur.execute("SELECT id FROM votes WHERE poll_id = %s", (pid,))
     order = [v["id"] for v in cur.fetchall()]
     secrets.SystemRandom().shuffle(order)
     cur.execute(
-        """UPDATE tv_polls SET status = 'closed', reveal_order = %s, tie_seed = %s, leftover = %s
+        """UPDATE polls SET status = 'closed', reveal_order = %s, tie_seed = %s, leftover = %s
            WHERE id = %s AND status = 'open'""",
         (order, secrets.randbelow(1000), free_slots(cur), pid),
     )
@@ -220,8 +220,8 @@ def finish_poll(cur, pid: int) -> None:
 def finish_if_complete(cur, pid: int) -> None:
     """Everyone in the room has voted (and there are at least 2 players) -> close and show the result."""
     cur.execute(
-        """SELECT count(*) AS players, count(v.id) AS voted FROM tv_players p
-           LEFT JOIN tv_votes v ON v.player_id = p.id AND v.poll_id = %s""",
+        """SELECT count(*) AS players, count(v.id) AS voted FROM players p
+           LEFT JOIN votes v ON v.player_id = p.id AND v.poll_id = %s""",
         (pid,),
     )
     row = cur.fetchone()
@@ -242,27 +242,27 @@ def set_cookie(request: Request, response: Response, token) -> None:
 def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
     admin = is_admin(x_admin_key)
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT score_range FROM tv_room WHERE id = 1")
+        cur.execute("SELECT score_range FROM room WHERE id = 1")
         room = cur.fetchone()
         score_day, scores = today_scores(cur)
-        cur.execute("SELECT * FROM tv_roles ORDER BY sort")
+        cur.execute("SELECT * FROM roles ORDER BY sort")
         roles = cur.fetchall()
-        cur.execute("SELECT id, token, name, gender, role_id, flipped FROM tv_players ORDER BY created_at")
+        cur.execute("SELECT id, token, name, gender, role_id, flipped FROM players ORDER BY created_at")
         players = cur.fetchall()
         slots = free_slots(cur)
         current = active_poll(cur)
-        cur.execute("SELECT * FROM tv_polls WHERE status = 'closed' ORDER BY id DESC LIMIT %s", (HISTORY_LIMIT,))
+        cur.execute("SELECT * FROM polls WHERE status = 'closed' ORDER BY id DESC LIMIT %s", (HISTORY_LIMIT,))
         closed = cur.fetchall()
         ids = [p["id"] for p in closed] + ([current["id"]] if current else [])
         cur.execute(
             """SELECT id, poll_id, name, photo_rev, photo IS NOT NULL AS has_photo
-               FROM tv_options WHERE poll_id = ANY(%s) ORDER BY pos, id""",
+               FROM options WHERE poll_id = ANY(%s) ORDER BY pos, id""",
             (ids,),
         )
         options = {i: [] for i in ids}
         for o in cur.fetchall():
             options[o["poll_id"]].append(o)
-        cur.execute("SELECT * FROM tv_votes WHERE poll_id = ANY(%s)", (ids,))
+        cur.execute("SELECT * FROM votes WHERE poll_id = ANY(%s)", (ids,))
         votes = {i: [] for i in ids}
         for v in cur.fetchall():
             votes[v["poll_id"]].append(v)
@@ -343,7 +343,7 @@ def join(body: JoinIn, request: Request, response: Response):
         raise err(422, "ใส่ชื่อเล่นก่อนนะ")
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)  # two people can't draw the same last slot
-        cur.execute("SELECT count(*) AS n, coalesce(bool_or(name = %s), false) AS taken FROM tv_players", (name,))
+        cur.execute("SELECT count(*) AS n, coalesce(bool_or(name = %s), false) AS taken FROM players", (name,))
         row = cur.fetchone()
         if row["taken"]:
             raise err(409, "ชื่อนี้มีคนใช้แล้ว ถ้าเป็นคุณให้กดเลือกชื่อด้านล่าง")
@@ -351,7 +351,7 @@ def join(body: JoinIn, request: Request, response: Response):
         if not slots:
             raise err(409, "ไม่มีบทบาทเหลือแล้ว")
         cur.execute(
-            "INSERT INTO tv_players (name, gender, role_id, pin) VALUES (%s,%s,%s,%s) RETURNING token",
+            "INSERT INTO players (name, gender, role_id, pin) VALUES (%s,%s,%s,%s) RETURNING token",
             (name, body.gender, secrets.choice(slots), body.pin),
         )
         token = cur.fetchone()["token"]
@@ -369,7 +369,7 @@ def login(body: LoginIn, request: Request, response: Response):
     """Returning player picks their name and enters their PIN. Too many wrong PINs lock the name for a while."""
     with pool.connection() as c, c.cursor() as cur:
         cur.execute(
-            "SELECT token, pin, pin_locked_until > now() AS locked FROM tv_players WHERE id = %s FOR UPDATE",
+            "SELECT token, pin, pin_locked_until > now() AS locked FROM players WHERE id = %s FOR UPDATE",
             (body.player_id,),
         )
         row = cur.fetchone()
@@ -381,7 +381,7 @@ def login(body: LoginIn, request: Request, response: Response):
             raise err(409, "ชื่อนี้ยังไม่มี PIN ให้แอดมินลบชื่อออก แล้วเข้าห้องใหม่")
         if row["pin"] != body.pin:
             cur.execute(
-                """UPDATE tv_players SET pin_fails = pin_fails + 1,
+                """UPDATE players SET pin_fails = pin_fails + 1,
                        pin_locked_until = CASE WHEN pin_fails + 1 >= %s
                                                THEN now() + make_interval(mins => %s) END
                    WHERE id = %s RETURNING pin_fails""",
@@ -389,12 +389,12 @@ def login(body: LoginIn, request: Request, response: Response):
             )
             fails = cur.fetchone()["pin_fails"]
             if fails >= PIN_MAX_FAILS:
-                cur.execute("UPDATE tv_players SET pin_fails = 0 WHERE id = %s", (body.player_id,))
+                cur.execute("UPDATE players SET pin_fails = 0 WHERE id = %s", (body.player_id,))
                 c.commit()
                 raise err(429, f"ใส่ PIN ผิด {PIN_MAX_FAILS} ครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
             c.commit()  # keep the fail count even though we answer with an error
             raise err(401, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
-        cur.execute("UPDATE tv_players SET pin_fails = 0, pin_locked_until = NULL WHERE id = %s", (body.player_id,))
+        cur.execute("UPDATE players SET pin_fails = 0, pin_locked_until = NULL WHERE id = %s", (body.player_id,))
     set_cookie(request, response, row["token"])
     return {"ok": True}
 
@@ -411,7 +411,7 @@ def flip(tv_token: str | None = Cookie(None)):
         me = find_me(cur, tv_token)
         if not me:
             raise err(401, "ยังไม่ได้เข้าห้อง")
-        cur.execute("UPDATE tv_players SET flipped = true WHERE id = %s", (me["id"],))
+        cur.execute("UPDATE players SET flipped = true WHERE id = %s", (me["id"],))
     return {"ok": True}
 
 
@@ -427,7 +427,7 @@ def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
         if not me:
             raise err(401, "ยังไม่ได้เข้าห้อง")
         cur.execute(
-            """SELECT o.poll_id FROM tv_options o JOIN tv_polls p ON p.id = o.poll_id
+            """SELECT o.poll_id FROM options o JOIN polls p ON p.id = o.poll_id
                WHERE o.id = %s AND p.status = 'open'""",
             (body.option_id,),
         )
@@ -436,7 +436,7 @@ def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
             raise err(409, "เรื่องนี้ปิดโหวตแล้ว หรือไม่มีตัวเลือกนี้")
         _, scores = today_scores(cur)
         cur.execute(
-            """INSERT INTO tv_votes (poll_id, player_id, option_id, weight, role_id, player_name, gender)
+            """INSERT INTO votes (poll_id, player_id, option_id, weight, role_id, player_name, gender)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (poll_id, player_id) DO NOTHING""",
             (row["poll_id"], me["id"], body.option_id, scores.get(me["role_id"], 0),
@@ -451,7 +451,7 @@ def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
 @app.get("/api/options/{oid}/photo")
 def photo(oid: int):
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT photo, photo_mime FROM tv_options WHERE id = %s", (oid,))
+        cur.execute("SELECT photo, photo_mime FROM options WHERE id = %s", (oid,))
         row = cur.fetchone()
     if not row or row["photo"] is None:
         raise err(404, "ไม่มีรูป")
@@ -478,11 +478,11 @@ def set_room(body: RoomIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
         if body.score_range is not None:
-            cur.execute("UPDATE tv_room SET score_range = %s WHERE id = 1", (body.score_range,))
+            cur.execute("UPDATE room SET score_range = %s WHERE id = 1", (body.score_range,))
             # Re-draw today's scores with the new range, unless a poll is open: then the range waits
             # for the next draw so the open vote keeps one set of weights.
             if (active_poll(cur) or {}).get("status") != "open":
-                cur.execute(f"DELETE FROM tv_daily_scores WHERE day = {TODAY}")
+                cur.execute(f"DELETE FROM daily_scores WHERE day = {TODAY}")
                 return {"ok": True, "redrawn": True}
     return {"ok": True, "redrawn": False}
 
@@ -504,7 +504,7 @@ def patch_role(rid: str, body: RoleIn):
         if fields.get("enabled") is False and rid in held_roles(cur):
             raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องรีเซ็ตบทบาทก่อน")
         sets = ", ".join(f"{k} = %({k})s" for k in fields)  # keys come from the pydantic model, not the client
-        cur.execute(f"UPDATE tv_roles SET {sets} WHERE id = %(rid)s", {**fields, "rid": rid})
+        cur.execute(f"UPDATE roles SET {sets} WHERE id = %(rid)s", {**fields, "rid": rid})
         if cur.rowcount == 0:
             raise err(404, "ไม่มีอาชีพนี้")
     return {"ok": True}
@@ -519,7 +519,7 @@ def preset(body: PresetIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
         held = held_roles(cur)
-        cur.execute("SELECT id, enabled FROM tv_roles")
+        cur.execute("SELECT id, enabled FROM roles")
         skipped = 0
         for r in cur.fetchall():
             want = body.preset == "all" or r["id"] in ORIGINAL9
@@ -527,7 +527,7 @@ def preset(body: PresetIn):
                 skipped += 1
                 continue
             if want != r["enabled"]:
-                cur.execute("UPDATE tv_roles SET enabled = %s WHERE id = %s", (want, r["id"]))
+                cur.execute("UPDATE roles SET enabled = %s WHERE id = %s", (want, r["id"]))
     return {"ok": True, "skipped": skipped}
 
 
@@ -539,7 +539,7 @@ def reset_roles():
         poll = active_poll(cur)
         if poll and poll["status"] == "open":
             raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยรีเซ็ตบทบาท")
-        cur.execute("DELETE FROM tv_players")
+        cur.execute("DELETE FROM players")
     return {"ok": True}
 
 
@@ -549,7 +549,7 @@ def reset_polls():
     Players and roles stay; use roles/reset for those."""
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
-        cur.execute("DELETE FROM tv_polls")
+        cur.execute("DELETE FROM polls")
         n = cur.rowcount
     return {"ok": True, "deleted": n}
 
@@ -561,8 +561,8 @@ def kick(pid: uuid.UUID):
         lock(cur)
         poll = active_poll(cur)
         if poll and poll["status"] == "open":
-            cur.execute("DELETE FROM tv_votes WHERE poll_id = %s AND player_id = %s", (poll["id"], pid))
-        cur.execute("DELETE FROM tv_players WHERE id = %s", (pid,))
+            cur.execute("DELETE FROM votes WHERE poll_id = %s AND player_id = %s", (poll["id"], pid))
+        cur.execute("DELETE FROM players WHERE id = %s", (pid,))
         if poll and poll["status"] == "open":
             finish_if_complete(cur, poll["id"])  # the one we were waiting for may have been removed
     return {"ok": True}
@@ -580,7 +580,7 @@ def create_poll(body: TitleIn):
         lock(cur)
         if active_poll(cur):
             raise err(409, "ยังมีเรื่องที่ไม่ได้ปิดอยู่ เปิดได้ทีละเรื่อง")
-        cur.execute("INSERT INTO tv_polls (title) VALUES (%s) RETURNING id", (body.title.strip(),))
+        cur.execute("INSERT INTO polls (title) VALUES (%s) RETURNING id", (body.title.strip(),))
         pid = cur.fetchone()["id"]
     return {"ok": True, "id": pid}
 
@@ -588,7 +588,7 @@ def create_poll(body: TitleIn):
 @app.patch("/api/admin/polls/{pid}", dependencies=[admin])
 def rename_poll(pid: int, body: TitleIn):
     with pool.connection() as c:
-        if c.execute("UPDATE tv_polls SET title = %s WHERE id = %s", (body.title.strip(), pid)).rowcount == 0:
+        if c.execute("UPDATE polls SET title = %s WHERE id = %s", (body.title.strip(), pid)).rowcount == 0:
             raise err(404, "ไม่มีเรื่องนี้")
     return {"ok": True}
 
@@ -599,7 +599,7 @@ def delete_poll(pid: int):
         lock(cur)
         if get_poll(cur, pid)["status"] != "draft":
             raise err(409, "ลบได้เฉพาะเรื่องที่ยังไม่เปิดโหวต")
-        cur.execute("DELETE FROM tv_polls WHERE id = %s", (pid,))
+        cur.execute("DELETE FROM polls WHERE id = %s", (pid,))
     return {"ok": True}
 
 
@@ -609,11 +609,11 @@ def open_poll(pid: int):
         lock(cur)
         if get_poll(cur, pid)["status"] != "draft":
             raise err(409, "เรื่องนี้เปิดไปแล้ว")
-        cur.execute("SELECT count(*) AS n FROM tv_options WHERE poll_id = %s", (pid,))
+        cur.execute("SELECT count(*) AS n FROM options WHERE poll_id = %s", (pid,))
         n = cur.fetchone()["n"]
         if not MIN_OPTIONS <= n <= MAX_OPTIONS:
             raise err(409, f"ต้องมีตัวเลือก {MIN_OPTIONS} ถึง {MAX_OPTIONS} ตัวก่อนเปิดโหวต")
-        cur.execute("UPDATE tv_polls SET status = 'open' WHERE id = %s", (pid,))
+        cur.execute("UPDATE polls SET status = 'open' WHERE id = %s", (pid,))
     return {"ok": True}
 
 
@@ -641,18 +641,18 @@ def add_option(pid: int, body: OptionIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
         options_editable(cur, get_poll(cur, pid))
-        cur.execute("SELECT count(*) AS n, coalesce(max(pos), -1) AS mx FROM tv_options WHERE poll_id = %s", (pid,))
+        cur.execute("SELECT count(*) AS n, coalesce(max(pos), -1) AS mx FROM options WHERE poll_id = %s", (pid,))
         row = cur.fetchone()
         if row["n"] >= MAX_OPTIONS:
             raise err(409, f"ตัวเลือกได้สูงสุด {MAX_OPTIONS} ตัว")
-        cur.execute("INSERT INTO tv_options (poll_id, pos, name) VALUES (%s,%s,%s)", (pid, row["mx"] + 1, body.name.strip()))
+        cur.execute("INSERT INTO options (poll_id, pos, name) VALUES (%s,%s,%s)", (pid, row["mx"] + 1, body.name.strip()))
     return {"ok": True}
 
 
 @app.patch("/api/admin/options/{oid}", dependencies=[admin])
 def rename_option(oid: int, body: OptionIn):
     with pool.connection() as c:
-        if c.execute("UPDATE tv_options SET name = %s WHERE id = %s", (body.name.strip(), oid)).rowcount == 0:
+        if c.execute("UPDATE options SET name = %s WHERE id = %s", (body.name.strip(), oid)).rowcount == 0:
             raise err(404, "ไม่มีตัวเลือกนี้")
     return {"ok": True}
 
@@ -661,17 +661,17 @@ def rename_option(oid: int, body: OptionIn):
 def delete_option(oid: int):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
-        cur.execute("SELECT poll_id FROM tv_options WHERE id = %s", (oid,))
+        cur.execute("SELECT poll_id FROM options WHERE id = %s", (oid,))
         row = cur.fetchone()
         if not row:
             raise err(404, "ไม่มีตัวเลือกนี้")
         poll = get_poll(cur, row["poll_id"])
         options_editable(cur, poll)
         if poll["status"] == "open":
-            cur.execute("SELECT count(*) AS n FROM tv_options WHERE poll_id = %s", (poll["id"],))
+            cur.execute("SELECT count(*) AS n FROM options WHERE poll_id = %s", (poll["id"],))
             if cur.fetchone()["n"] <= MIN_OPTIONS:
                 raise err(409, f"เปิดโหวตอยู่ ต้องมีอย่างน้อย {MIN_OPTIONS} ตัวเลือก")
-        cur.execute("DELETE FROM tv_options WHERE id = %s", (oid,))
+        cur.execute("DELETE FROM options WHERE id = %s", (oid,))
     return {"ok": True}
 
 
@@ -686,7 +686,7 @@ async def upload_photo(oid: int, request: Request):
         raise err(413, "รูปใหญ่เกิน 3 MB")
     with pool.connection() as c:
         n = c.execute(
-            "UPDATE tv_options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
+            "UPDATE options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
             (data, mime, oid),
         ).rowcount
     if n == 0:
