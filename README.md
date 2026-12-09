@@ -5,6 +5,7 @@
 ออกแบบให้เล่นบนมือถือเป็นหลัก
 
 - พฤติกรรมทั้งหมด: [docs/spec/workflow.md](docs/spec/workflow.md)
+- แท็บคิดเงิน (บันทึกค่าใช้จ่าย หาร สรุปใครโอนให้ใคร): [docs/spec/bill.md](docs/spec/bill.md)
 - ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/draft-index.html](docs/draft-index.html) (draft เดิม ไม่ได้ใช้รันจริง)
 
 ## Stack
@@ -54,6 +55,10 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 | `polls` | เรื่องที่โหวต: draft → open → closed เปิดได้ทีละเรื่อง |
 | `options` | choice ของแต่ละเรื่อง พร้อมรูปที่อัปโหลด (เก็บเป็น `bytea`) |
 | `votes` | โหวต เก็บสำเนาชื่อ บทบาท และคะแนน ณ ตอนโหวต ผลเก่าจึงไม่เปลี่ยน |
+| `expenses` | รายการค่าใช้จ่าย: ชื่อ ยอด (สตางค์) คนจ่ายก่อน วิธีหาร คนเพิ่ม |
+| `expense_shares` | ส่วนของแต่ละคนต่อรายการ (สตางค์) เก็บเป็นตัวเลขทุกแถวแม้หารเท่า |
+| `bill_confirms` | ใครกด "ยืนยัน" บิลแล้ว ล้างทุกครั้งที่บิลเปลี่ยน |
+| `bill_payments` | รายการโอนที่กด "จ่ายแล้ว" มีแถวเมื่อไร บิลแก้ไม่ได้ |
 
 - `app/data/roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
 - ฟิลด์ `score` ใน `roles.json` ไม่ได้ใช้โหวตแล้ว คะแนนจริงมาจาก `daily_scores`
@@ -68,6 +73,7 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
   แอดมินกด "ปิดโหวตตอนนี้" ได้ถ้ามีคนไม่ยอมโหวต
 - **คะแนนรายวัน:** สุ่มใหม่ตอนเปิดเว็บครั้งแรกของวัน ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเมื่อวานต่อ
 - **PIN:** ผิด 5 ครั้งติด ชื่อนั้นล็อก 5 นาที
+- **บิล:** เงินเก็บเป็นสตางค์ (int) ยอดรายคนรวมเท่ายอดรวมเสมอ · รีเซ็ตบทบาท/เอาผู้เล่นออกไม่ได้ถ้ายังอยู่ในบิล
 
 ## ทดสอบ
 
@@ -100,12 +106,13 @@ app/
   main.py               API ทั้งหมด (`app.main:app`; start: `python -m app` → `__main__.py`)
   schema.sql            ตารางและ migration (idempotent)
   data/roles.json       seed ตัวละคร 15 ตัว
-  static/index.html     หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
+  static/index.html     หน้าเว็บ 4 แท็บ: โหวต / กติกา / คิดเงิน / แอดมิน
   static/css/tokens.css design tokens กลาง (theme `sticker`, ห้ามแก้ — ดู skill webapp-theme)
   static/images/        รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ) — serve ที่ /images
   static/images/icons/  ไอคอน Home Screen + manifest
 docs/
   spec/workflow.md      spec พฤติกรรม
+  spec/bill.md          spec แท็บคิดเงิน
   draft-index.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
 render.yaml             Render blueprint
 ```
