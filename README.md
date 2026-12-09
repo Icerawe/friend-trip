@@ -43,7 +43,7 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 
 DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
 
-> ตาราง `tripvote.tv_*` เดิมเก็บไว้เป็น backup หลังย้ายข้อมูลมาตารางใหม่ (2026-12-09) — ลบได้เมื่อ deploy เวอร์ชันใหม่และตรวจแล้ว
+> ตาราง `tripvote.tv_*` เดิม (backup ก่อนเปลี่ยนชื่อ) ถูกลบแล้ว (2026-12-09) — ข้อมูลจริงอยู่ในตารางใหม่ (`polls`, `options`, `votes`, ...)
 
 | ตาราง | เก็บอะไร |
 |---|---|
