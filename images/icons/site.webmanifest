@@ -1,6 +1,6 @@
 {
-  "name": "ศึกโหวตทริปเพื่อน",
-  "short_name": "ศึกโหวตทริป",
+  "name": "Trip Vote",
+  "short_name": "Trip Vote",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FBF6EA",
