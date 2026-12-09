@@ -242,9 +242,8 @@ def set_cookie(request: Request, response: Response, token) -> None:
 def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
     admin = is_admin(x_admin_key)
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT target, score_range FROM tv_room WHERE id = 1")
+        cur.execute("SELECT score_range FROM tv_room WHERE id = 1")
         room = cur.fetchone()
-        target = room["target"]
         score_day, scores = today_scores(cur)
         cur.execute("SELECT * FROM tv_roles ORDER BY sort")
         roles = cur.fetchall()
@@ -310,7 +309,6 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
 
     cur_out, hist_out = poll_out(current), [poll_out(p) for p in closed]
     out = {
-        "target": target,
         "score_day": score_day,
         "score_range": room["score_range"],
         "free_slots": len(slots),
@@ -344,13 +342,11 @@ def join(body: JoinIn, request: Request, response: Response):
     if not name:
         raise err(422, "ใส่ชื่อเล่นก่อนนะ")
     with pool.connection() as c, c.cursor() as cur:
-        room = lock(cur)  # two people can't draw the same last slot
+        lock(cur)  # two people can't draw the same last slot
         cur.execute("SELECT count(*) AS n, coalesce(bool_or(name = %s), false) AS taken FROM tv_players", (name,))
         row = cur.fetchone()
         if row["taken"]:
             raise err(409, "ชื่อนี้มีคนใช้แล้ว ถ้าเป็นคุณให้กดเลือกชื่อด้านล่าง")
-        if row["n"] >= room["target"]:
-            raise err(409, "ห้องเต็มแล้ว")
         slots = free_slots(cur)
         if not slots:
             raise err(409, "ไม่มีบทบาทเหลือแล้ว")
@@ -474,7 +470,6 @@ def admin_check():
 
 
 class RoomIn(BaseModel):
-    target: int | None = Field(None, ge=2, le=20)
     score_range: int | None = Field(None, ge=1, le=20)
 
 
@@ -482,8 +477,6 @@ class RoomIn(BaseModel):
 def set_room(body: RoomIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
-        if body.target is not None:
-            cur.execute("UPDATE tv_room SET target = %s WHERE id = 1", (body.target,))
         if body.score_range is not None:
             cur.execute("UPDATE tv_room SET score_range = %s WHERE id = 1", (body.score_range,))
             # Re-draw today's scores with the new range, unless a poll is open: then the range waits
@@ -548,6 +541,17 @@ def reset_roles():
             raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยรีเซ็ตบทบาท")
         cur.execute("DELETE FROM tv_players")
     return {"ok": True}
+
+
+@app.post("/api/admin/polls/reset", dependencies=[admin])
+def reset_polls():
+    """End of trip: delete every poll (draft, open, closed) with its options, photos and votes.
+    Players and roles stay; use roles/reset for those."""
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        cur.execute("DELETE FROM tv_polls")
+        n = cur.rowcount
+    return {"ok": True, "deleted": n}
 
 
 @app.delete("/api/admin/players/{pid}", dependencies=[admin])

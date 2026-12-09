@@ -189,6 +189,7 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .pc .rn{font-size:14px;font-weight:600}
 .pc .vt{font-size:13px;color:var(--muted)}
 .pc.hide .vt{color:#CFC3E4}
+.pc.hide.wait{opacity:.55}
 .pc.pop{animation:pop .55s cubic-bezier(.3,1.5,.5,1)}
 @keyframes pop{0%{transform:scale(.7) rotate(-6deg)}100%{transform:scale(1) rotate(0)}}
 .win{position:relative;overflow:hidden;text-align:center;background:var(--sun)}
@@ -372,9 +373,8 @@ function renderAdmin(){
       +'<p class="duty">'+esc(r.duty)+'</p></div>';
   }).join('');
   var n=S.players.length,tot=totalSlots(),sn,snc='note';
-  if(tot<S.target){sn='บทบาทมี '+tot+' ช่อง น้อยกว่าผู้เล่น '+S.target+' คน ต้องเพิ่มจำนวนบทบาท';snc='note warn'}
-  else if(tot>S.target)sn='เหลือ '+(tot-S.target)+' ช่องที่ไม่มีใครได้ จะเฉลยเป็นการ์ดปริศนาตอนเปิดผล';
-  else sn='ช่องบทบาทพอดีกับผู้เล่น';
+  if(!S.free_slots){sn='ช่องบทบาทเต็มแล้ว เพิ่มคนได้อีกต้องเพิ่มจำนวนบทบาท';snc='note warn'}
+  else sn='รับได้อีก '+S.free_slots+' คน ช่องที่ไม่มีใครได้จะเฉลยเป็นการ์ดปริศนาตอนเปิดผล';
   var busyPoll=P&&(P.status==='open'||P.status==='reveal');
   var plist=n?S.players.map(function(p){
     var me=S.me&&S.me.id===p.id,vd=P&&P.status==='open'&&hasVoted(P,p.id);
@@ -383,12 +383,11 @@ function renderAdmin(){
   }).join(''):'<p class="note">ยังไม่มีใครเข้าห้อง</p>';
   v.innerHTML=
    '<div class="grid2"><section class="card"><h2>ห้องและตัวละคร</h2>'
-   +'<div class="stats"><div><b>'+n+'/'+S.target+'</b><span>เข้าห้องแล้ว</span></div><div><b>'+tot+'</b><span>ช่องบทบาท</span></div><div><b>'+S.free_slots+'</b><span>ช่องว่าง</span></div></div>'
-   +'<label class="fld" for="target">จำนวนผู้เล่นทั้งหมด<input class="num" id="target" type="number" min="2" max="20" value="'+S.target+'"></label>'
+   +'<div class="stats"><div><b>'+n+'</b><span>เข้าห้องแล้ว</span></div><div><b>'+tot+'</b><span>ช่องบทบาท</span></div><div><b>'+S.free_slots+'</b><span>ช่องว่าง</span></div></div>'
    +'<p class="'+snc+'">'+esc(sn)+'</p>'
    +'<label class="fld" for="scoreRange" style="margin-top:12px">ช่วงคะแนนสุ่มรายวัน ±<input class="num" id="scoreRange" type="number" min="1" max="20" value="'+S.score_range+'"></label>'
    +'<p class="note">ทุกเที่ยงคืนแต่ละบทบาทได้คะแนนสุ่ม −'+S.score_range+' ถึง +'+S.score_range+' ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเดิมต่ออีกวัน แก้ช่วงตอนไม่มีเรื่องค้าง คะแนนวันนี้สุ่มใหม่ทันที</p>'
-   +'<div class="row"><button class="btn ghost" id="bResetRoles"'+(busyPoll?' disabled':'')+'>รีเซ็ตบทบาท</button></div>'
+   +'<div class="row"><button class="btn ghost" id="bResetRoles"'+(busyPoll?' disabled':'')+'>รีเซ็ตบทบาท</button><button class="btn ghost" id="bResetPolls">ล้างโหวตทั้งหมด (จบทริป)</button></div>'
    +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะรีเซ็ตบทบาทได้':'รีเซ็ตแล้วทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่ ผลโหวตเรื่องเก่ายังเก็บไว้')+'</p>'
    +'<p class="note">ลิงก์ให้เพื่อน: <b>'+esc(location.origin+'/')+'</b> · <button class="btn ghost" id="bLogout" style="padding:2px 10px;font-size:13px">ออกจากโหมดแอดมิน</button></p></section>'
    +pollAdminHtml()+'</div>'
@@ -406,6 +405,7 @@ $('#v-admin').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;
   if(b.id==='bKey'){tryKey($('#aKey').value);return}
   if(b.id==='bLogout'){localStorage.removeItem('tv_admin');L.key='';setTab('play');poll(true);return}
+  if(b.id==='bResetPolls'){if(confirm('ล้างโหวตทั้งหมด? ทุกเรื่อง ผลโหวต และประวัติจะถูกลบถาวร (ผู้เล่นและบทบาทยังอยู่)')&&confirm('ยืนยันอีกครั้ง: ลบประวัติโหวตทั้งหมด ย้อนกลับไม่ได้'))act('POST','/api/admin/polls/reset');return}
   if(b.id==='bResetRoles'){if(confirm('รีเซ็ตบทบาท? ทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่'))act('POST','/api/admin/roles/reset');return}
   if(b.id==='bNewPoll'){var t=$('#pollTitle').value.trim();if(!t){setStatus('ใส่หัวข้อก่อน',true);L.errUntil=Date.now()+3000;return}
     act('POST','/api/admin/polls',{title:t}).then(function(j){
@@ -425,7 +425,6 @@ $('#v-admin').addEventListener('keydown',function(e){
 });
 $('#v-admin').addEventListener('change',function(e){
   var t=e.target;
-  if(t.id==='target'){act('PUT','/api/admin/room',{target:Math.max(2,Math.min(20,parseInt(t.value,10)||11))});return}
   if(t.id==='scoreRange'){var sr=parseInt(t.value,10);
     if(!(sr>=1&&sr<=20)){render();return}
     var busy=S.current&&S.current.status==='open';
@@ -551,7 +550,9 @@ function pollPlayHtml(me){
   }
   var mine=P.options[optIdx(P,P.my_vote)],left=S.players.length-votedCount();
   return '<section class="card"><h2>ส่งโหวตแล้ว</h2><p>เรื่อง "'+esc(P.title)+'" คุณโหวต <b>'+esc(mine?mine.name:'-')+'</b> รออีก '+left+' คน ครบแล้วระบบสรุปผลให้ทันที</p>'
-    +'<div class="prog">'+S.players.map(function(p){var d=hasVoted(P,p.id);return '<span class="who'+(d?' done':'')+'">'+esc(p.name)+(d?' ✓':'')+'</span>'}).join('')+'</div></section>';
+    +'<h3 style="margin:14px 0 0">ยังไม่เปิดผล · โหวตแล้ว '+votedCount()+' จาก '+S.players.length+' คน</h3>'
+    +'<p class="note" style="margin:4px 0 0">บทบาท คะแนน และโหวตของแต่ละคนยังถูกซ่อนไว้</p>'
+    +'<div class="rg">'+S.players.map(function(p){var d=hasVoted(P,p.id);return '<div class="pc hide'+(d?'':' wait')+'"><img src="images/mystery.webp" alt="" loading="lazy"><b>'+esc(p.name)+(p.id===me.id?' (คุณ)':'')+'</b><span class="vt">'+(d?'โหวตแล้ว ✓':'ยังไม่โหวต')+'</span></div>'}).join('')+'</div></section>';
 }
 function renderPlay(){
   var v=$('#v-play'),me=S.me,h='';
@@ -563,7 +564,7 @@ function renderPlay(){
         +(lp?'<div class="row" style="align-items:center"><span style="font-weight:600">PIN ของ '+esc(lp.name)+'</span>'+'<input class="in pin" id="lPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<button class="btn primary" id="bLogin">เข้าห้อง</button></div><p class="note" id="loginErr" role="alert"></p>':'')
         +'</section>';
     }
-    var full=!S.free_slots||S.players.length>=S.target;
+    var full=!S.free_slots;
     if(!full){
       h+='<section class="card"><h2>'+(S.players.length?'ยังไม่มีตัวละคร? สร้างใหม่':'สร้างตัวละคร')+'</h2><p class="note" style="margin:0 0 8px">ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง</p>'
         +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นของคุณ<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ"></label>'
@@ -573,9 +574,9 @@ function renderPlay(){
         +'<label class="fld" for="pPin" style="display:grid;gap:6px">ตั้ง PIN ตัวเลข 0–99 ไว้ใช้กลับเข้าห้อง'+'<input class="in pin" id="pPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<small class="note" style="margin:0;font-weight:400">จำไว้ให้ดี ถ้าลืมต้องให้แอดมินลบชื่อแล้วเข้าใหม่ (บทบาทจะถูกสุ่มใหม่)</small></label>'
         +'<button class="btn primary" id="bJoin" style="width:100%;margin-top:14px">เข้าห้องและสุ่มบทบาท</button>'
         +'<p class="note" id="joinErr" role="alert"></p>'
-        +'<p class="note">ตอนนี้มี '+S.players.length+' จาก '+S.target+' คน</p></section>';
+        +'<p class="note">ตอนนี้มี '+S.players.length+' คน เหลือบทบาทว่าง '+S.free_slots+' ช่อง</p></section>';
     }else{
-      h+='<div class="msg bad">ห้องเต็มแล้ว ไม่มีที่ว่างหรือบทบาทเหลือ ให้แอดมินเพิ่มจำนวนผู้เล่นหรือบทบาท</div>';
+      h+='<div class="msg bad">ห้องเต็มแล้ว บทบาทถูกสุ่มไปครบทุกช่อง ให้แอดมินเพิ่มจำนวนบทบาท</div>';
     }
     h+='<div class="row"><button class="btn ghost" data-tab="rule">ดูกติกาและตัวละคร</button></div>';
     v.innerHTML=h;return;
