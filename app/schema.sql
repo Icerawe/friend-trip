@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS tv_roles (
   id       text PRIMARY KEY,
   name_m   text NOT NULL,
   name_f   text NOT NULL,
-  score    int  NOT NULL,
   count    int  NOT NULL CHECK (count >= 0),
   enabled  boolean NOT NULL DEFAULT true,
   duty     text NOT NULL DEFAULT '',
@@ -32,15 +31,13 @@ CREATE TABLE IF NOT EXISTS tv_roles (
 
 -- Single settings row (id = 1). Also the lock that serialises joins / role changes.
 CREATE TABLE IF NOT EXISTS tv_room (
-  id     int PRIMARY KEY CHECK (id = 1),
-  target int NOT NULL DEFAULT 11 CHECK (target BETWEEN 2 AND 20)
+  id     int PRIMARY KEY CHECK (id = 1)
 );
 INSERT INTO tv_room (id) VALUES (1) ON CONFLICT DO NOTHING;
 -- Daily scores are drawn from -score_range .. +score_range (centred on 0).
 ALTER TABLE tv_room ADD COLUMN IF NOT EXISTS score_range int NOT NULL DEFAULT 8 CHECK (score_range BETWEEN 1 AND 20);
 
 -- One random score per role per day (Asia/Bangkok). Drawn once, server-side, so everyone sees the same numbers.
--- tv_roles.score is no longer used for voting.
 CREATE TABLE IF NOT EXISTS tv_daily_scores (
   day     date NOT NULL,
   role_id text NOT NULL REFERENCES tv_roles(id),
@@ -70,7 +67,6 @@ CREATE TABLE IF NOT EXISTS tv_polls (
   title        text NOT NULL,
   status       text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'open', 'reveal', 'closed')),
   reveal_order int[]  NOT NULL DEFAULT '{}',  -- vote ids, shuffled once at reveal
-  shown        int    NOT NULL DEFAULT 0,
   tie_seed     int    NOT NULL DEFAULT 0,     -- stored so everyone sees the same tie-break
   leftover     text[] NOT NULL DEFAULT '{}',  -- role slots nobody drew ("mystery cards")
   created_at   timestamptz NOT NULL DEFAULT now()
@@ -102,3 +98,9 @@ CREATE TABLE IF NOT EXISTS tv_votes (
   created_at  timestamptz NOT NULL DEFAULT now(),
   UNIQUE (poll_id, player_id)
 );
+
+-- Columns no longer used: fixed role score (replaced by tv_daily_scores), player-count target
+-- (room capacity = role slots), step-by-step reveal counter.
+ALTER TABLE tv_roles DROP COLUMN IF EXISTS score;
+ALTER TABLE tv_room  DROP COLUMN IF EXISTS target;
+ALTER TABLE tv_polls DROP COLUMN IF EXISTS shown;

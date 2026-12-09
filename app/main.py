@@ -78,13 +78,13 @@ def migrate() -> None:
         roles = json.loads((ROOT / "roles.json").read_text())["roles"]
         for i, r in enumerate(roles):
             c.execute(
-                """INSERT INTO tv_roles (id, name_m, name_f, score, count, enabled, duty, sort)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
-                (r["id"], r["name_m"], r["name_f"], r["score"], r["count"], r.get("on", True), r["duty"], i),
+                """INSERT INTO tv_roles (id, name_m, name_f, count, enabled, duty, sort)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
+                (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i),
             )
         with c.cursor() as cur:
             # Polls left by the older admin-driven reveal flow, or that were complete before auto-close existed.
-            cur.execute("UPDATE tv_polls SET status = 'closed', shown = cardinality(reveal_order) WHERE status = 'reveal'")
+            cur.execute("UPDATE tv_polls SET status = 'closed' WHERE status = 'reveal'")
             cur.execute("SELECT id FROM tv_polls WHERE status = 'open'")
             for p in cur.fetchall():
                 finish_if_complete(cur, p["id"])
@@ -211,9 +211,9 @@ def finish_poll(cur, pid: int) -> None:
     order = [v["id"] for v in cur.fetchall()]
     secrets.SystemRandom().shuffle(order)
     cur.execute(
-        """UPDATE tv_polls SET status = 'closed', reveal_order = %s, shown = %s, tie_seed = %s, leftover = %s
+        """UPDATE tv_polls SET status = 'closed', reveal_order = %s, tie_seed = %s, leftover = %s
            WHERE id = %s AND status = 'open'""",
-        (order, len(order), secrets.randbelow(1000), free_slots(cur), pid),
+        (order, secrets.randbelow(1000), free_slots(cur), pid),
     )
 
 
