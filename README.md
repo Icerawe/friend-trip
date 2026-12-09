@@ -4,8 +4,8 @@
 คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน ใครได้บทบาทอะไรและโหวตอะไร ถูกซ่อนไว้จนทุกคนโหวตครบ
 ออกแบบให้เล่นบนมือถือเป็นหลัก
 
-- พฤติกรรมทั้งหมด: [spec/workflow.md](spec/workflow.md)
-- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ `index.html` ที่ root (draft เดิม ไม่ได้ใช้รันจริง)
+- พฤติกรรมทั้งหมด: [docs/spec/workflow.md](docs/spec/workflow.md)
+- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/draft-index.html](docs/draft-index.html) (draft เดิม ไม่ได้ใช้รันจริง)
 
 ## Stack
 
@@ -55,7 +55,7 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 | `options` | choice ของแต่ละเรื่อง พร้อมรูปที่อัปโหลด (เก็บเป็น `bytea`) |
 | `votes` | โหวต เก็บสำเนาชื่อ บทบาท และคะแนน ณ ตอนโหวต ผลเก่าจึงไม่เปลี่ยน |
 
-- `roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
+- `app/data/roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
 - ฟิลด์ `score` ใน `roles.json` ไม่ได้ใช้โหวตแล้ว คะแนนจริงมาจาก `daily_scores`
 - migration อยู่ใน `schema.sql` และรันได้ซ้ำโดยไม่พัง ต้องการเพิ่มคอลัมน์ ให้ใช้ `ADD COLUMN IF NOT EXISTS`
 
@@ -97,11 +97,15 @@ DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
 
 ```
 app/
-  main.py          API ทั้งหมด
-  schema.sql       ตารางและ migration (idempotent)
-  static/index.html  หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
-images/            รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ)
-roles.json         seed ตัวละคร 15 ตัว
-spec/workflow.md   spec พฤติกรรม
-render.yaml        Render blueprint
+  main.py               API ทั้งหมด (entrypoint: uvicorn app.main:app)
+  schema.sql            ตารางและ migration (idempotent)
+  data/roles.json       seed ตัวละคร 15 ตัว
+  static/index.html     หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
+  static/css/tokens.css design tokens กลาง (theme `sticker`, ห้ามแก้ — ดู skill webapp-theme)
+  static/images/        รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ) — serve ที่ /images
+  static/images/icons/  ไอคอน Home Screen + manifest
+docs/
+  spec/workflow.md      spec พฤติกรรม
+  draft-index.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
+render.yaml             Render blueprint
 ```

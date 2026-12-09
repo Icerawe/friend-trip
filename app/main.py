@@ -1,6 +1,6 @@
 """Trip Vote: FastAPI + Postgres backend.
 
-Behaviour reference: index.html (draft) + CHANGELOG.md, with spec/workflow.md on top:
+Behaviour reference: docs/draft-index.html (draft) + CHANGELOG.md, with docs/spec/workflow.md on top:
 - players draw a role once; it carries across polls until the admin resets roles
 - the admin runs one poll ("เรื่อง") at a time: draft -> open -> closed
 - a poll closes and shows its result by itself once every player has voted
@@ -75,7 +75,7 @@ def migrate() -> None:
         c.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(SCHEMA)))
         _configure(c)
         c.execute((ROOT / "app" / "schema.sql").read_text())
-        roles = json.loads((ROOT / "roles.json").read_text())["roles"]
+        roles = json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]
         for i, r in enumerate(roles):
             c.execute(
                 """INSERT INTO roles (id, name_m, name_f, count, enabled, duty, sort)
@@ -696,7 +696,8 @@ async def upload_photo(oid: int, request: Request):
 
 # ---------- static ----------
 
-app.mount("/images", StaticFiles(directory=ROOT / "images"), name="images")
+app.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="static")
+app.mount("/images", StaticFiles(directory=ROOT / "app" / "static" / "images"), name="images")
 
 
 @app.get("/")
