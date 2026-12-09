@@ -6,7 +6,7 @@
    Pick a theme on <html data-theme="...">:
      sticker  "Sticker Book" — playful party/game apps (trip-vote)
      ops      "Ledger"       — operation / back-office tools, dense data (rental)
-     tide     "Tide"         — public info, calculators, charts; calm blue (firepath)
+     coast    "Coast"        — bright consumer sites: calculators, travel, events; sea + sun (firepath)
      reef     "Reef"         — community / sports / social info; teal + coral (badminton-rank)
 
    Every color has an "-rgb" triplet so alpha works everywhere:
@@ -35,10 +35,10 @@
 }
 
 /* --------------------------------------------------------------------------
-   Shared look for ops + tide + reef: same font, same scales, 1px borders,
+   Shared look for ops + coast + reef: same font, same scales, 1px borders,
    white cards. They differ in ink, accent, surface tint, density, roundness.
    -------------------------------------------------------------------------- */
-[data-theme="ops"], [data-theme="tide"], [data-theme="reef"] {
+[data-theme="ops"], [data-theme="coast"], [data-theme="reef"] {
   --wa-font-body: 'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
   --wa-font-display: var(--wa-font-body);
   --wa-on-primary-rgb: 255 255 255;
@@ -67,27 +67,29 @@
   --wa-text-base: var(--wa-text-sm);
 }
 
-/* ---- tide · "Tide": navy → ocean blue → sky; calm, trustworthy, chart-friendly ----
-   palette: #16365C navy · #0A66A8 ocean · #4FC3E0 sky · #9BE0F0 mist        */
-[data-theme="tide"] {
-  --wa-text-rgb: 22 54 92;           /* #16365C navy ink */
-  --wa-bg-rgb: 244 249 252;          /* #F4F9FC */
-  --wa-surface-2-rgb: 232 244 249;   /* #E8F4F9 */
-  --wa-border-rgb: 211 230 239;      /* #D3E6EF */
-  --wa-border-strong-rgb: 170 203 222;
-  --wa-muted-rgb: 74 101 133;        /* #4A6585 */
-  --wa-subtle-rgb: 130 153 178;      /* #8299B2 */
-  --wa-primary-rgb: 10 102 168;      /* #0A66A8 ocean (6.0:1 with white) */
-  --wa-primary-strong-rgb: 8 80 138; /* #08508A */
-  --wa-primary-soft-rgb: 226 243 249;/* #E2F3F9 */
-  --wa-accent-rgb: 79 195 224;       /* #4FC3E0 sky — fills/charts only, not text */
-  --wa-accent-soft-rgb: 155 224 240; /* #9BE0F0 mist */
+/* ---- coast · "Coast": deep-sea navy ink, sun-orange CTA, ocean-teal + sky accents;
+   bright, energetic, still trustworthy (navy). palette "Refreshing Summer Fun":
+   #8ECAE6 sky · #219EBC ocean · #023047 deep sea · #FFB703 sun · #FB8500 orange   */
+[data-theme="coast"] {
+  --wa-text-rgb: 2 48 71;            /* #023047 deep-sea ink */
+  --wa-bg-rgb: 245 250 252;          /* #F5FAFC */
+  --wa-surface-2-rgb: 233 245 250;   /* #E9F5FA */
+  --wa-border-rgb: 212 232 241;      /* #D4E8F1 */
+  --wa-border-strong-rgb: 166 206 224;
+  --wa-muted-rgb: 63 98 117;         /* #3F6275 */
+  --wa-subtle-rgb: 126 152 166;      /* #7E98A6 */
+  --wa-primary-rgb: 251 133 0;       /* #FB8500 orange — a FILL; text on it = on-primary */
+  --wa-primary-strong-rgb: 168 78 0; /* #A84E00 — orange TEXT/links, hover fill (white text) */
+  --wa-primary-soft-rgb: 255 238 219;/* #FFEEDB */
+  --wa-on-primary-rgb: 2 48 71;      /* navy on orange 5.6:1 (white would be 2.5:1) */
+  --wa-accent-rgb: 33 158 188;       /* #219EBC ocean — fills/charts only */
+  --wa-accent-soft-rgb: 142 202 230; /* #8ECAE6 sky */
   --wa-success-rgb: 15 117 83;    --wa-success-soft-rgb: 226 243 236;
-  --wa-warning-rgb: 161 92 7;     --wa-warning-soft-rgb: 252 240 222;
+  --wa-warning-rgb: 138 90 0;     --wa-warning-soft-rgb: 255 244 214;   /* fill: #FFB703 sun */
   --wa-danger-rgb: 192 57 43;     --wa-danger-soft-rgb: 253 231 228;
   --wa-radius-sm: 8px; --wa-radius-md: 12px; --wa-radius-lg: 18px; --wa-radius-pill: 999px;
-  --wa-shadow-card: 0 1px 2px rgb(22 54 92 / .05), 0 6px 20px rgb(22 54 92 / .06);
-  --wa-shadow-pop: 0 12px 32px rgb(22 54 92 / .14);
+  --wa-shadow-card: 0 1px 2px rgb(2 48 71 / .05), 0 6px 20px rgb(2 48 71 / .07);
+  --wa-shadow-pop: 0 12px 32px rgb(2 48 71 / .16);
   --wa-text-base: var(--wa-text-md);
 }
 
