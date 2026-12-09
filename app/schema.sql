@@ -1,7 +1,7 @@
 -- Runs on every app start (idempotent). The app creates the schema (DB_SCHEMA, default tripvote)
 -- and sets search_path before running this file. The database is shared with other projects;
 -- the schema already isolates this app, so table names carry no prefix
--- (standard for every webapp project, see webapp/.claude/skills/webapp-db).
+-- (standard for every webapp project, see ~/.claude/skills/webapp-db).
 
 CREATE TABLE IF NOT EXISTS roles (
   id       text PRIMARY KEY,

@@ -4,8 +4,8 @@
 คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน ใครได้บทบาทอะไรและโหวตอะไร ถูกซ่อนไว้จนทุกคนโหวตครบ
 ออกแบบให้เล่นบนมือถือเป็นหลัก
 
-- พฤติกรรมทั้งหมด: [spec/workflow.md](spec/workflow.md)
-- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ `index.html` ที่ root (draft เดิม ไม่ได้ใช้รันจริง)
+- พฤติกรรมทั้งหมด: [docs/spec/workflow.md](docs/spec/workflow.md)
+- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/draft-index.html](docs/draft-index.html) (draft เดิม ไม่ได้ใช้รันจริง)
 
 ## Stack
 
@@ -20,7 +20,7 @@
 ```bash
 cp .env.example .env      # แล้วใส่ค่าจริง
 uv sync
-uv run --env-file .env uvicorn app.main:app --reload --port 8000
+uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env เอง
 ```
 
 - หน้าผู้เล่น: http://localhost:8000
@@ -41,7 +41,7 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 
 ## ฐานข้อมูล
 
-DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`webapp/.claude/skills/webapp-db`)
+DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
 
 > ตาราง `tripvote.tv_*` เดิมเก็บไว้เป็น backup หลังย้ายข้อมูลมาตารางใหม่ (2026-12-09) — ลบได้เมื่อ deploy เวอร์ชันใหม่และตรวจแล้ว
 
@@ -55,7 +55,7 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 | `options` | choice ของแต่ละเรื่อง พร้อมรูปที่อัปโหลด (เก็บเป็น `bytea`) |
 | `votes` | โหวต เก็บสำเนาชื่อ บทบาท และคะแนน ณ ตอนโหวต ผลเก่าจึงไม่เปลี่ยน |
 
-- `roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
+- `app/data/roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
 - ฟิลด์ `score` ใน `roles.json` ไม่ได้ใช้โหวตแล้ว คะแนนจริงมาจาก `daily_scores`
 - migration อยู่ใน `schema.sql` และรันได้ซ้ำโดยไม่พัง ต้องการเพิ่มคอลัมน์ ให้ใช้ `ADD COLUMN IF NOT EXISTS`
 
@@ -75,7 +75,7 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 จะได้ไม่แตะข้อมูลใน `tripvote` เสร็จแล้วลบทั้ง schema ทิ้ง
 
 ```bash
-DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
+DB_SCHEMA=tripvote_test PORT=8765 RELOAD=0 uv run python -m app
 # ยิง API ทดสอบที่ :8765 แล้วลบ schema ทิ้ง:
 #   DROP SCHEMA tripvote_test CASCADE;
 ```
@@ -88,8 +88,8 @@ DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
 2. ใน Render เลือก **New → Blueprint** แล้วชี้มาที่ repo นี้ Render จะอ่าน `render.yaml`
 3. ใส่ค่า `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `ADMIN_KEY` ตอนสร้าง (`DB_PORT` และ `DB_NAME` ตั้งไว้ในไฟล์แล้ว)
 
-- build: `pip install uv && uv sync --frozen`
-- start: `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+- build: `pip install uv && uv sync --frozen --no-dev`
+- start: `uv run --no-sync python -m app` (`app/__main__.py`: 0.0.0.0:$PORT, proxy headers, no reload when `RENDER` is set)
 
 แพ็กเกจ Render แบบฟรีจะหลับเมื่อไม่มีคนใช้ คนแรกที่เปิดเว็บหลังจากนั้นต้องรอให้ server ตื่นสักพัก
 
@@ -97,11 +97,15 @@ DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
 
 ```
 app/
-  main.py          API ทั้งหมด
-  schema.sql       ตารางและ migration (idempotent)
-  static/index.html  หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
-images/            รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ)
-roles.json         seed ตัวละคร 15 ตัว
-spec/workflow.md   spec พฤติกรรม
-render.yaml        Render blueprint
+  main.py               API ทั้งหมด (`app.main:app`; start: `python -m app` → `__main__.py`)
+  schema.sql            ตารางและ migration (idempotent)
+  data/roles.json       seed ตัวละคร 15 ตัว
+  static/index.html     หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
+  static/css/tokens.css design tokens กลาง (theme `sticker`, ห้ามแก้ — ดู skill webapp-theme)
+  static/images/        รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ) — serve ที่ /images
+  static/images/icons/  ไอคอน Home Screen + manifest
+docs/
+  spec/workflow.md      spec พฤติกรรม
+  draft-index.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
+render.yaml             Render blueprint
 ```
