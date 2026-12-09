@@ -1,0 +1,10 @@
+[project]
+name = "trip-vote"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.166.0",
+    "psycopg-pool>=3.3.4",
+    "psycopg[binary]>=3.3.10",
+    "uvicorn[standard]>=0.56.0",
+]

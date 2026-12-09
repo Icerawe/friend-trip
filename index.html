@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ศึกโหวตทริปเพื่อน</title>
+<meta name="claude:search" content="Party voting game for a friend group choosing a trip destination. Each player randomly draws a funny trip role with its own vote weight, sees the full role and score table, votes once, and who held which role and how they voted is revealed one by one at the end. Sticker-book look with chibi characters, thick brown outlines and a cream background. Destination pictures are drawn scenes, replaceable by uploaded photos. Has admin, player and results screens; demo data only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mali:wght@500;700&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: sticker-book. Thick ink outlines, hard offset shadows, cream paper, one sun-yellow primary. Three tabs: admin, play, result. */
+:root{
+  --paper:#FBF6EA; --ink:#3B2A22; --card:#FFFFFF; --soft:#F3EAD3; --muted:#7A6659;
+  --sun:#FFC93C; --mint:#6FD3B5; --tomato:#F2604F; --pink:#FF9DB8;
+  --display:'Mali','Noto Sans Thai Looped',system-ui,sans-serif;
+  --body:'Noto Sans Thai Looped','Sarabun',system-ui,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);background-image:radial-gradient(rgba(59,42,34,.07) 1.5px,transparent 1.5px);background-size:22px 22px;color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);margin:0;line-height:1.2;text-wrap:balance}
+p{margin:0}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{max-width:980px;margin:0 auto;padding:18px 16px 0}
+.brand{display:flex;align-items:center;gap:14px}
+.brand img{width:64px;height:68px;object-fit:contain;flex:none}
+.brand h1{font-size:30px}
+.brand p{color:var(--muted);font-size:14px}
+.tabs{display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap}
+.tab{flex:1 1 0;min-width:96px;font:700 15px var(--display);padding:10px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s}
+.tab[aria-selected="true"]{background:var(--sun)}
+.tab:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.tab:focus-visible,.btn:focus-visible,.opt:focus-visible,.seg label:focus-within,.in:focus-visible,.num:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.demo{font-size:13px;color:var(--muted);background:var(--soft);border:2px dashed var(--muted);border-radius:12px;padding:6px 12px}
+main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
+.view[hidden]{display:none}
+</style>
+<header class="top">
+  <div class="brand">
+    <img src="chars/mystery.png" alt="">
+    <div>
+      <h1>ศึกโหวตทริป</h1>
+      <p>ทุกคนรู้ว่าคะแนนไม่เท่ากัน แต่ใครได้บทบาทอะไร เฉลยตอนเปิดผล</p>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="หน้าจอ">
+    <button class="tab" role="tab" id="t-admin" data-tab="admin" aria-selected="false">1 แอดมิน</button>
+    <button class="tab" role="tab" id="t-play" data-tab="play" aria-selected="true">2 ผู้เล่น</button>
+    <button class="tab" role="tab" id="t-result" data-tab="result" aria-selected="false">3 เปิดผล</button>
+  </nav>
+  <p class="demo">เดโม: เพื่อนจำลองเข้าห้องมาแล้วบางส่วน ข้อมูลอยู่ในหน้านี้เท่านั้น ยังไม่ต่อเซิร์ฟเวอร์จริง</p>
+</header>
+
+<style>
+.card{background:var(--card);border:3px solid var(--ink);border-radius:22px;box-shadow:0 5px 0 var(--ink);padding:16px;margin-top:16px}
+.card h2{font-size:22px;margin-bottom:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:start}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+.btn{font:700 16px var(--display);padding:10px 16px;border:3px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn.primary{background:var(--sun)}
+.btn.ghost{background:transparent;box-shadow:none;border-style:dashed}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.note{font-size:14px;color:var(--muted);margin-top:8px}
+.note.warn{color:var(--tomato);font-weight:600}
+.in,.num{font:inherit;color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:10px;padding:6px 10px;min-width:0;width:100%}
+.num{width:76px;text-align:center}
+.fld{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600;background:var(--soft)}
+.chip.ok{background:var(--mint)}
+.chip.pos{background:var(--mint)}
+.chip.neg{background:var(--tomato);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.stats div{background:var(--soft);border:2px solid var(--ink);border-radius:14px;padding:8px;text-align:center}
+.stats b{display:block;font:700 24px var(--display);font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--muted)}
+.rrow{display:grid;grid-template-columns:auto minmax(0,1.4fr) auto;gap:8px 14px;align-items:center;padding:12px 0;border-top:2px dashed var(--soft)}
+.rrow:first-of-type{border-top:0}
+.pair{display:flex}
+.pair img{width:54px;height:72px;object-fit:contain}
+.rname{display:grid;gap:6px}
+.rname .in{padding:4px 10px}
+.rnum{display:flex;gap:10px}
+.rnum label{display:grid;gap:2px;font-size:13px;font-weight:600;color:var(--muted);justify-items:center}
+.rrow .duty{grid-column:1/-1;font-size:13px;color:var(--muted)}
+@media(max-width:560px){.rrow{grid-template-columns:auto 1fr}.rnum{grid-column:1/-1}}
+.orow{display:flex;gap:8px;margin-bottom:8px}
+.sw{display:grid!important;grid-template-columns:auto auto;gap:2px 6px!important;align-items:center;justify-items:start!important;color:var(--ink)!important}
+.sw input{width:20px;height:20px;accent-color:var(--mint)}
+.sw small{grid-column:1/-1;font-size:11px;font-weight:400;color:var(--muted)}
+.rrow.off .pair,.rrow.off .rname,.rrow.off .duty{opacity:.4}
+.rrow.off .pair img{filter:grayscale(1)}
+.plist{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+<main>
+<section class="view" id="v-admin" hidden aria-labelledby="t-admin"></section>
+
+<style>
+#v-play{max-width:520px;margin:0 auto}
+.stage{display:grid;perspective:1200px;margin-top:16px}
+.flip{display:grid;cursor:pointer;transform-style:preserve-3d;transition:transform .7s cubic-bezier(.3,1.3,.5,1)}
+.flip.on{transform:rotateY(180deg);cursor:default}
+.face{grid-area:1/1;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:3px solid var(--ink);border-radius:26px;box-shadow:0 6px 0 var(--ink);padding:18px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.face.back{background:#2E2140;color:#fff;justify-content:center;min-height:380px}
+.face.back img{width:180px;height:196px;object-fit:contain}
+.face.back b{font:700 20px var(--display)}
+.face.back span{font-size:14px;opacity:.75}
+.face.front{background:var(--card);transform:rotateY(180deg)}
+.face.front img{width:170px;height:230px;object-fit:contain}
+.face.front h2{font-size:28px}
+.face.front .duty{font-size:15px;color:var(--ink)}
+.secret{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--ink);border-radius:999px;padding:4px 14px;font-weight:700;background:var(--sun)}
+.secret i{font-style:normal;letter-spacing:.2em;filter:blur(3px)}
+.seg{display:flex;gap:10px;margin:8px 0 14px}
+.seg label{flex:1;display:grid;justify-items:center;gap:4px;border:3px solid var(--ink);border-radius:18px;padding:8px;cursor:pointer;font:700 16px var(--display);background:var(--paper)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--sun);box-shadow:0 4px 0 var(--ink)}
+.seg img{width:64px;height:84px;object-fit:contain}
+.opts{display:grid;gap:10px;margin-top:10px}
+.opt{display:grid;gap:8px;font:700 18px var(--display);padding:8px 8px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--paper);color:var(--ink);cursor:pointer;text-align:left}
+.opt[aria-pressed="true"]{background:var(--pink);box-shadow:0 4px 0 var(--ink)}
+.opt .pic{display:block;aspect-ratio:16/9;border:2px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--soft)}
+.pic svg,.pic img,.thumb svg,.thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.opt .cap{display:flex;justify-content:space-between;align-items:center;padding:0 6px}
+.thumb{width:64px;height:36px;flex:none;border:2px solid var(--ink);border-radius:8px;overflow:hidden;background:var(--soft)}
+.up{position:relative;padding:6px 12px;font-size:14px;white-space:nowrap}
+.up input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.up:focus-within{outline:3px solid var(--pink);outline-offset:2px}
+.winpic{width:min(100%,360px);aspect-ratio:16/9;margin:0 auto 12px;border:3px solid var(--ink);border-radius:16px;overflow:hidden;background:var(--card)}
+.opt .tick{width:24px;height:24px;border:3px solid var(--ink);border-radius:50%;background:var(--card);flex:none}
+.opt[aria-pressed="true"] .tick{background:var(--ink);box-shadow:inset 0 0 0 4px var(--pink)}
+.prog{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.who{display:inline-flex;gap:6px;align-items:center;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600;background:var(--paper)}
+.who.done{background:var(--mint)}
+.rt{display:grid;gap:8px;margin-top:10px}
+.rt .r{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;border:2px solid var(--ink);border-radius:14px;padding:6px 10px;background:var(--paper)}
+.rt .r.mine{background:var(--sun)}
+.rt img{width:34px;height:46px;object-fit:contain}
+.rt .nm{font-weight:700;font-size:15px;overflow-wrap:anywhere}
+.rt small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.rt .r.mine small{color:var(--ink)}
+.hero{background:var(--sun);text-align:center;padding:20px 16px}
+.hero h2{font-size:30px;line-height:1.3;margin:0}
+.hero .sub{font-size:14px;margin-top:8px}
+.crowd{display:grid;justify-items:center;gap:8px;margin-top:18px;padding:0 2px}
+.crow{display:flex;align-items:flex-end;gap:2px}
+.crowd .c{min-width:0;display:grid;justify-items:center;gap:2px}
+.crowd img{width:100%;height:auto;display:block}
+.crowd b{font:700 13px var(--display);font-variant-numeric:tabular-nums}
+.crowd b.n{color:var(--tomato)}
+.rules{margin:8px 0 0;padding-left:0;list-style:none;display:grid;gap:10px;counter-reset:r}
+.rules li{counter-increment:r;display:grid;grid-template-columns:30px 1fr;gap:10px;align-items:start}
+.rules li::before{content:counter(r);display:grid;place-items:center;width:30px;height:30px;border:2px solid var(--ink);border-radius:50%;background:var(--sun);font:700 15px var(--display)}
+.irow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;border-top:2px dashed var(--soft)}
+.irow:first-child{border-top:0}
+.irow .pp{display:flex}
+.irow .pp img{width:34px;height:46px;object-fit:contain}
+.irow .pp img+img{margin-left:-8px}
+.irow .nm{font-weight:700;font-size:15px;overflow-wrap:anywhere}
+.irow small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.msg{border:3px solid var(--ink);border-radius:18px;padding:12px 14px;background:var(--soft);font-weight:600;margin-top:16px}
+.msg.bad{background:#FFD9D3}
+</style>
+<section class="view" id="v-play" aria-labelledby="t-play"></section>
+
+<style>
+#v-result{max-width:980px}
+.board{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:96px 1fr 84px;align-items:center;gap:10px}
+.bar .nm{font:700 18px var(--display)}
+.track{height:30px;border:3px solid var(--ink);border-radius:999px;background:var(--paper);overflow:hidden}
+.fill{height:100%;width:0;background:var(--mint);border-right:3px solid var(--ink);transition:width .6s cubic-bezier(.3,1.2,.5,1)}
+.fill.neg{background:var(--tomato)}
+.bar.lead .fill{background:var(--sun)}
+.bar .val{font:700 18px var(--display);text-align:right;font-variant-numeric:tabular-nums}
+.bar .val small{display:block;font:400 12px var(--body);color:var(--muted)}
+.rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-top:16px}
+.pc{border:3px solid var(--ink);border-radius:20px;background:var(--card);box-shadow:0 5px 0 var(--ink);padding:10px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0}
+.pc.hide{background:#2E2140;color:#fff}
+.pc img{width:100px;height:130px;object-fit:contain}
+.pc b{font:700 18px var(--display);overflow-wrap:anywhere}
+.pc .rn{font-size:14px;font-weight:600}
+.pc .vt{font-size:13px;color:var(--muted)}
+.pc.hide .vt{color:#CFC3E4}
+.pc.pop{animation:pop .55s cubic-bezier(.3,1.5,.5,1)}
+@keyframes pop{0%{transform:scale(.7) rotate(-6deg)}100%{transform:scale(1) rotate(0)}}
+.win{position:relative;overflow:hidden;text-align:center;background:var(--sun)}
+.win h2{font-size:30px}
+.win .why{margin-top:6px;font-weight:600}
+.conf{position:absolute;top:-14px;width:10px;height:14px;border:2px solid var(--ink);border-radius:3px;animation:fall 2.6s linear forwards}
+@keyframes fall{to{transform:translateY(340px) rotate(540deg);opacity:0}}
+.copybox{width:100%;min-height:150px;font:inherit;font-size:14px;border:2px solid var(--ink);border-radius:12px;padding:10px;background:var(--paper);color:var(--ink);margin-top:10px}
+@media(max-width:560px){.bar{grid-template-columns:72px 1fr 64px}}
+</style>
+<section class="view" id="v-result" hidden aria-labelledby="t-result"></section>
+</main>
+
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)};
+var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+var rnd=function(n){return Math.floor(Math.random()*n)};
+var shuffle=function(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=rnd(i+1);var t=a[i];a[i]=a[j];a[j]=t}return a};
+var img=function(id,g){return 'chars/'+id+'_'+g+'.png'};
+
+var FRIENDS=['ไอซ์','บบ','เสาร์','ตต','อาย','โก้','เก็ต','เดียร์','หลิน','เฟรม','ดิษฐ์'];
+var ROLES=[
+ {id:'guide',score:8,count:2,m:'อินฟูนักเที่ยว',f:'อินฟูนักเที่ยว',duty:'นำเที่ยว ถือตารางทริป ปลุกทุกคนตอนเช้า ต้อนคนขึ้นรถ นับหัว'},
+ {id:'loan',score:7,count:2,m:'เจ้าพ่อเงินกู้',f:'เจ้าแม่เงินกู้',duty:'เก็บเงินกองกลาง แลกเงิน จดค่าใช้จ่ายใน Splitwise หารบิล ทวงเงิน'},
+ {id:'rider',score:6,count:2,m:'แว้น',f:'สก๊อย',duty:'ซื้อตั๋วเครื่องบินและตั๋วเดินทาง ติดต่อรถตู้และเรือ เรียก Grab'},
+ {id:'diplomat',score:5,count:1,m:'ลูกท่านทูต',f:'ลูกท่านทูต',duty:'คุยกับ ตม. คุยกับร้านอาหาร ต่อราคา จองโต๊ะ เคลียร์ปัญหากับโรงแรม'},
+ {id:'doctor',score:4,count:1,m:'หมอเถื่อน',f:'หมอเถื่อน',duty:'พกยา ครีมกันแดด ดูแลเรื่องประกันเดินทาง ดูแลคนเมา'},
+ {id:'foodie',score:3,count:1,m:'(ชื่อ)ถนัดแด็ก',f:'(ชื่อ)ถนัดแด็ก',duty:'หาร้านทุกมื้อ ต้องชิมก่อนทุกคน'},
+ {id:'guard',score:2,count:1,m:'รปภ.',f:'รปภ.',duty:'ดูแลของมีค่า ล็อกวิลล่า เช็กว่าไม่มีใครลืมของ'},
+ {id:'local',score:1,count:1,m:'โสเภณี',f:'โสเภณี',duty:'ถามทาง ถามคนท้องถิ่นหาร้านลับ'},
+ {id:'beggar',score:-4,count:1,m:'ขอทาน',f:'ขอทาน',duty:'แบกของกองกลาง ขอส่วนลดหรือของแถมทุกร้าน กินอาหารที่เหลือให้หมดโต๊ะ'},
+ {id:'dj',score:5,count:1,m:'ดีเจประจำรถตู้',f:'ดีเจประจำรถตู้',duty:'คุมเพลง คุมไมค์ ชวนเล่นเกมบนรถ ห้ามให้เงียบเกิน 5 นาที'},
+ {id:'house',score:4,count:1,m:'พ่อบ้านจำเป็น',f:'แม่บ้านจำเป็น',duty:'จองที่พัก เช็กอินเช็กเอาต์ แจกกุญแจ จัดห้อง ไล่เก็บผ้าขนหนู เช็กไดร์เป่าผมกับปลั๊ก'},
+ {id:'wiki',score:3,count:1,m:'อาจารย์วิกิพีเดีย',f:'อาจารย์วิกิพีเดีย',duty:'อ่านประวัติสถานที่ให้ฟังทุกจุด ปล่อยข้อเท็จจริงที่ไม่มีใครขอ ตอบคำถามที่ไม่มีใครถาม'},
+ {id:'coder',score:2,count:1,m:'โปรแกรมเมอร์มือ 1',f:'โปรแกรมเมอร์มือ 1',duty:'ดูแลซิม/eSIM ไวไฟ แบตสำรอง และสายชาร์จของทุกคน โหลดแผนที่ออฟไลน์กับแอปแปลภาษา แก้มือถือเพื่อนที่พัง ตอบทุกปัญหาว่า "ลองรีสตาร์ทหรือยัง"'},
+ {id:'photo',score:1,count:1,m:'ช่างภาพไม่รับค่าจ้าง',f:'ช่างภาพไม่รับค่าจ้าง',duty:'ถ่ายรูปทุกคนทุกมุม ถ่ายซ้ำจนกว่าจะสวย ตัวเองไม่อยู่ในรูปสักใบ'},
+ {id:'follower',score:0,count:1,m:'เด็กอ้วนตาใส',f:'เด็กอ้วนตาใส',duty:'ผู้ตามประจำทริป เดินตามต้อยๆ ตอบรับทุกคำสั่ง ไม่ตัดสินใจเอง ไม่ให้ประโยชน์ ไม่ให้โทษ เป็นลูกกระจ๊อกของทุกคน'}
+];
+
+var S={roles:JSON.parse(JSON.stringify(ROLES)),options:['ยูนนาน','ไต้หวัน','บาหลี'],target:11,
+  players:[],meId:null,phase:'open',order:[],shown:0,tieSeed:0,leftover:[],tab:'play',presetNote:'',photos:[],introSeen:false,pending:null,confirming:false,copyText:''};
+
+/* ---------- logic ---------- */
+function roleOf(p){return S.roles.filter(function(r){return r.id===p.role})[0]}
+function roleName(p){var r=roleOf(p);return (p.gender==='f'?r.f:r.m).replace('(ชื่อ)',p.name)}
+function slotsLeft(){
+  var used={},out=[];
+  S.players.forEach(function(p){used[p.role]=(used[p.role]||0)+1});
+  S.roles.forEach(function(r){if(r.on===false)return;var n=Math.max(0,r.count-(used[r.id]||0));for(var i=0;i<n;i++)out.push(r.id)});
+  return out;
+}
+function totalSlots(){return S.roles.reduce(function(a,r){return a+(r.on===false?0:Math.max(0,r.count))},0)}
+function isHeld(r){return S.players.some(function(p){return p.role===r.id})}
+var ORIGINAL9=['guide','loan','rider','diplomat','doctor','foodie','guard','local','beggar'];
+function applyPreset(ids){
+  var skipped=0;
+  S.roles.forEach(function(r){var want=!ids||ids.indexOf(r.id)>=0;if(!want&&isHeld(r)){skipped++;return}r.on=want});
+  S.presetNote=skipped?'มีคนได้อาชีพ '+skipped+' แบบไปแล้ว จึงยังปิดไม่ได้ ต้องกดรีเซ็ตเดโมก่อน':'';
+  renderAdmin();
+}
+function addPlayer(name,gender,fake){
+  var left=slotsLeft();if(!left.length)return null;
+  var p={id:'p'+Date.now().toString(36)+rnd(1e6),name:name,gender:gender,role:left[rnd(left.length)],vote:null,flipped:!!fake,fake:!!fake};
+  S.players.push(p);return p;
+}
+function meP(){return S.players.filter(function(p){return p.id===S.meId})[0]||null}
+function votedCount(){return S.players.filter(function(p){return p.vote!=null}).length}
+function canReveal(){return S.phase==='open'&&S.players.length>=2&&votedCount()===S.players.length}
+function totals(list){
+  var t=S.options.map(function(n,i){return {i:i,name:n,total:0,voters:0}});
+  list.forEach(function(p){if(p.vote!=null&&t[p.vote]){t[p.vote].total+=roleOf(p).score;t[p.vote].voters++}});
+  return t;
+}
+function pickWinner(t,seed){
+  var mx=Math.max.apply(null,t.map(function(x){return x.total}));
+  var c=t.filter(function(x){return x.total===mx});
+  if(c.length===1)return {w:c[0],why:'score'};
+  var mv=Math.max.apply(null,c.map(function(x){return x.voters}));
+  var c2=c.filter(function(x){return x.voters===mv});
+  if(c2.length===1)return {w:c2[0],why:'voters'};
+  return {w:c2[seed%c2.length],why:'random'};
+}
+function freeFriendName(){
+  var used=S.players.map(function(p){return p.name});
+  var free=FRIENDS.filter(function(n){return used.indexOf(n)<0});
+  if(free.length)return free[rnd(free.length)];
+  var k=1;while(used.indexOf('เพื่อน '+k)>=0)k++;return 'เพื่อน '+k;
+}
+function seedDemo(){
+  S.players=[];S.meId=null;S.introSeen=false;S.phase='open';S.order=[];S.shown=0;S.leftover=[];S.pending=null;S.confirming=false;
+  for(var i=0;i<6;i++){var p=addPlayer(freeFriendName(),Math.random()<.5?'m':'f',true);if(p&&i<4)p.vote=rnd(S.options.length)}
+}
+function fillDemo(){
+  S.players.forEach(function(p){if(p.fake&&p.vote==null)p.vote=rnd(S.options.length)});
+  while(S.players.length<S.target&&slotsLeft().length){
+    var p=addPlayer(freeFriendName(),Math.random()<.5?'m':'f',true);p.vote=rnd(S.options.length);
+  }
+}
+function startReveal(){
+  if(!canReveal())return;
+  S.phase='reveal';S.order=shuffle(S.players.map(function(p){return p.id}));S.shown=0;
+  S.tieSeed=rnd(1000);S.leftover=slotsLeft();setTab('result');
+}
+
+/* ---------- tabs ---------- */
+function setTab(t){
+  S.tab=t;
+  ['admin','play','result'].forEach(function(k){
+    $('#v-'+k).hidden=(k!==t);
+    $('#t-'+k).setAttribute('aria-selected',k===t?'true':'false');
+  });
+  try{if(location.hash!=='#'+t)history.replaceState(null,'','#'+t)}catch(e){}
+  render();
+}
+function render(){if(S.tab==='admin')renderAdmin();else if(S.tab==='play')renderPlay();else renderResult()}
+
+/* ---------- admin ---------- */
+function renderAdmin(){
+  var v=$('#v-admin');
+  var locked=S.players.some(function(p){return p.vote!=null});
+  var roles=S.roles.map(function(r,i){
+    var held=isHeld(r),off=r.on===false;
+    return '<div class="rrow'+(off?' off':'')+'" data-r="'+i+'">'
+      +'<div class="pair"><img src="'+img(r.id,'m')+'" alt=""><img src="'+img(r.id,'f')+'" alt=""></div>'
+      +'<div class="rname"><input class="in" data-k="m" aria-label="ชื่อฝั่งชาย" value="'+esc(r.m)+'"><input class="in" data-k="f" aria-label="ชื่อฝั่งหญิง" value="'+esc(r.f)+'"></div>'
+      +'<div class="rnum"><label class="sw"><input type="checkbox" data-k="on"'+(off?'':' checked')+(held?' disabled':'')+' aria-label="เปิดใช้อาชีพนี้">เปิดใช้'+(held?'<small>มีคนได้แล้ว</small>':'')+'</label>'
+      +'<label>คะแนน<input class="num" type="number" data-k="score" min="-20" max="20" value="'+r.score+'"></label>'
+      +'<label>จำนวน<input class="num" type="number" data-k="count" min="0" max="11" value="'+r.count+'"'+(off?' disabled':'')+'></label></div>'
+      +'<p class="duty">'+esc(r.duty)+'</p></div>';
+  }).join('');
+  var opts=S.options.map(function(o,i){
+    return '<div class="orow" style="align-items:center"><span class="thumb">'+photoHtml(i)+'</span><input class="in" data-o="'+i+'" aria-label="ตัวเลือกที่ '+(i+1)+'" value="'+esc(o)+'">'
+      +'<label class="btn up">รูป<input type="file" accept="image/*" data-up="'+i+'" aria-label="อัปโหลดรูปของตัวเลือกที่ '+(i+1)+'"></label>'
+      +'<button class="btn" data-del="'+i+'" aria-label="ลบตัวเลือก"'+((locked||S.options.length<=2)?' disabled':'')+'>ลบ</button></div>';
+  }).join('');
+  v.innerHTML=
+   '<div class="grid2"><section class="card"><h2>ห้องโหวต</h2>'
+   +'<div class="stats"><div><b id="stJoin"></b><span>เข้าห้องแล้ว</span></div><div><b id="stVote"></b><span>โหวตแล้ว</span></div><div><b id="stSlots"></b><span>ช่องบทบาท</span></div></div>'
+   +'<label class="fld" for="target">จำนวนผู้เล่นทั้งหมด<input class="num" id="target" type="number" min="2" max="20" value="'+S.target+'"></label>'
+   +'<p class="note" id="slotNote"></p>'
+   +'<div class="row"><button class="btn" id="bFill">เติมเพื่อนจำลองให้ครบ</button><button class="btn primary" id="bReveal">เปิดผล</button><button class="btn ghost" id="bReset">รีเซ็ตเดโม</button></div>'
+   +'<p class="note" id="revNote"></p></section>'
+   +'<section class="card"><h2>ตัวเลือกโหวต</h2>'+opts
+   +'<div class="row"><button class="btn" id="bAdd"'+((locked||S.options.length>=6)?' disabled':'')+'>เพิ่มตัวเลือก</button></div>'
+   +'<p class="note">'+(locked?'มีคนโหวตแล้ว จึงเพิ่มหรือลบตัวเลือกไม่ได้ แต่แก้ชื่อและเปลี่ยนรูปได้':'เพิ่มหรือลบได้จนกว่าจะมีคนโหวตคนแรก (2 ถึง 6 ตัวเลือก)')+' ตอนนี้เป็นภาพวาดประกอบ กดรูปเพื่ออัปโหลดรูปจริงแทน รูปอยู่ในหน้านี้ รีเฟรชแล้วหาย</p></section></div>'
+   +'<section class="card"><h2>บทบาท</h2><p class="note" style="margin:-4px 0 4px">คะแนนติดลบเฉพาะขอทาน ใครโหวตตัวเลือกไหน คะแนนบทบาทจะบวกเข้าตัวเลือกนั้น อาชีพที่ปิดจะไม่ถูกสุ่มและไม่โชว์ให้ผู้เล่นเห็น</p>'
+   +'<div class="row" style="margin:6px 0 4px"><button class="btn" id="bPreset9">ชุดเดิม 9 อาชีพ</button><button class="btn" id="bPresetAll">เปิดทุกอาชีพ</button></div>'
+   +'<p class="note" id="presetNote">'+esc(S.presetNote)+'</p>'+roles+'</section>'
+   +'<section class="card"><h2>ผู้เล่นในห้อง</h2><div class="plist" id="plist"></div></section>';
+  refreshAdmin();
+}
+function refreshAdmin(){
+  var n=S.players.length,tot=totalSlots();
+  $('#stJoin').textContent=n+'/'+S.target;
+  $('#stVote').textContent=votedCount()+'/'+n;
+  $('#stSlots').textContent=tot;
+  var sn=$('#slotNote');
+  if(tot<S.target){sn.textContent='บทบาทมี '+tot+' ช่อง น้อยกว่าผู้เล่น '+S.target+' คน ต้องเพิ่มจำนวนบทบาท';sn.className='note warn'}
+  else if(tot>S.target){sn.textContent='เหลือ '+(tot-S.target)+' ช่องที่ไม่มีใครได้ จะสุ่มทิ้ง แล้วเฉลยเป็นเซอร์ไพรส์ตอนเปิดผล';sn.className='note'}
+  else{sn.textContent='ช่องบทบาทพอดีกับผู้เล่น';sn.className='note'}
+  var rv=$('#bReveal'),rn=$('#revNote');
+  rv.disabled=!canReveal();
+  if(S.phase==='reveal')rn.textContent='เปิดผลไปแล้ว ดูที่แท็บ 3';
+  else if(n<2)rn.textContent='ต้องมีผู้เล่นอย่างน้อย 2 คนก่อนเปิดผล';
+  else if(!canReveal())rn.textContent='ยังรอโหวตอีก '+(n-votedCount())+' คน';
+  else rn.textContent='ทุกคนโหวตครบแล้ว พร้อมเปิดผล';
+  $('#plist').innerHTML=n?S.players.map(function(p){
+    return '<span class="chip'+(p.vote!=null?' ok':'')+'">'+esc(p.name)+(p.id===S.meId?' (คุณ)':'')+' · '+(p.vote!=null?'โหวตแล้ว':'ยังไม่โหวต')+'</span>';
+  }).join(''):'<p class="note">ยังไม่มีใครเข้าห้อง</p>';
+  $('#bFill').disabled=(n>=S.target&&S.players.every(function(p){return !p.fake||p.vote!=null}))||S.phase==='reveal';
+}
+document.addEventListener('input',function(e){
+  var t=e.target;
+  if(!t.closest('#v-admin'))return;
+  if(t.id==='target'){S.target=Math.max(2,Math.min(20,parseInt(t.value,10)||11));refreshAdmin();return}
+  if(t.dataset.o!=null){S.options[+t.dataset.o]=t.value;return}
+  var row=t.closest('.rrow');if(!row)return;
+  var r=S.roles[+row.dataset.r],k=t.dataset.k;
+  if(k==='on')return;
+  if(k==='score'||k==='count'){var x=parseInt(t.value,10);r[k]=isNaN(x)?0:x;refreshAdmin()}
+  else r[k]=t.value;
+});
+document.addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.dataset.tab){setTab(b.dataset.tab);return}
+  if(b.id==='bFill'){fillDemo();renderAdmin();return}
+  if(b.id==='bReveal'){startReveal();return}
+  if(b.id==='bReset'){seedDemo();render();return}
+  if(b.id==='bPreset9'){applyPreset(ORIGINAL9);return}
+  if(b.id==='bPresetAll'){applyPreset(null);return}
+  if(b.id==='bAdd'){S.options.push('ตัวเลือกใหม่');renderAdmin();return}
+  if(b.dataset.del!=null){S.options.splice(+b.dataset.del,1);S.photos.splice(+b.dataset.del,1);renderAdmin();return}
+});
+
+document.addEventListener('change',function(e){
+  var t=e.target;
+  if(t.dataset&&t.dataset.up!=null&&t.files&&t.files[0])readPhoto(t.files[0],+t.dataset.up);
+  if(t.dataset&&t.dataset.k==='on'){var rw=t.closest('.rrow');if(rw){var rr=S.roles[+rw.dataset.r];if(!t.checked&&isHeld(rr)){t.checked=true;return}rr.on=t.checked;S.presetNote='';renderAdmin()}}
+});
+
+/* ---------- player ---------- */
+function roleCard(p){
+  var r=roleOf(p);
+  return '<div class="stage"><div class="flip'+(p.flipped?' on':'')+'" id="flip" role="button" tabindex="0" aria-label="แตะเพื่อเปิดบทบาท">'
+    +'<div class="face back"><img src="chars/mystery.png" alt=""><b>แตะเพื่อเปิดบทบาทของคุณ</b><span>เห็นคนเดียว ห้ามบอกใคร</span></div>'
+    +'<div class="face front"><img src="'+img(r.id,p.gender)+'" alt=""><span class="chip">'+(p.gender==='f'?'ฝั่งหญิง':'ฝั่งชาย')+'</span>'
+    +'<h2>'+esc(roleName(p))+'</h2><p class="duty">'+esc(r.duty)+'</p>'
+    +'<span class="chip '+(r.score<0?'neg':'pos')+'" style="font-size:18px;padding:4px 16px">คะแนนโหวตของคุณ '+(r.score>0?'+':'')+r.score+'</span>'
+    +'<p class="note" style="margin:0">คนอื่นยังไม่รู้ว่าคุณได้บทบาทอะไร จนกว่าจะเปิดผล</p></div></div></div>';
+}
+var INK='#3B2A22';
+function svgWrap(inner){return '<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="'+INK+'" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">'+inner+'</g></svg>'}
+function sceneSvg(name){
+  var n=String(name);
+  if(n.indexOf('ยูนนาน')>=0||n.indexOf('แชงกรี')>=0||n.indexOf('ลี่เจียง')>=0||n.indexOf('ต้าลี่')>=0){
+    return svgWrap('<rect width="320" height="180" fill="#BFE6F5" stroke="none"/><circle cx="262" cy="36" r="16" fill="#FFE08A"/>'
+      +'<path d="M150 124 L230 54 L310 124 Z" fill="#E8F1F8"/><path d="M230 54 L214 72 L228 68 L238 78 L246 66 L256 74 Z" fill="#CFE0EE" stroke-width="2"/>'
+      +'<path d="M40 128 L130 22 L220 128 Z" fill="#FFFFFF"/><path d="M130 22 L108 52 L128 46 L140 62 L152 46 L170 54 Z" fill="#CFE0EE" stroke-width="2"/>'
+      +'<path d="M0 180 L0 134 Q80 112 160 134 T320 128 L320 180 Z" fill="#8FCB7E"/>'
+      +'<rect x="152" y="140" width="34" height="28" fill="#F4E3C1"/><path d="M144 140 L194 140 L186 130 L152 130 Z" fill="#C9553F"/>'
+      +'<rect x="157" y="114" width="24" height="16" fill="#F4E3C1"/><path d="M150 114 L188 114 L181 105 L157 105 Z" fill="#C9553F"/>'
+      +'<rect x="161" y="92" width="16" height="13" fill="#F4E3C1"/><path d="M156 92 L182 92 L176 84 L162 84 Z" fill="#C9553F"/><path d="M169 84 L169 72"/>'
+      +'<path d="M22 150 q10 -10 20 0 q8 -8 18 0" fill="#fff"/>');
+  }
+  if(n.indexOf('ไต้หวัน')>=0||n.indexOf('ไทเป')>=0||n.indexOf('ไทวาน')>=0){
+    var tiers='';for(var k=0;k<8;k++){var y=136-k*13;tiers+='<rect x="'+(207-(k%2?0:2))+'" y="'+y+'" width="'+(26+(k%2?0:4))+'" height="14" fill="#5FC9B5"/>'}
+    return svgWrap('<rect width="320" height="180" fill="#FFD6B0" stroke="none"/><circle cx="64" cy="54" r="22" fill="#FFF0C2"/>'
+      +'<path d="M0 134 L70 92 L130 128 L200 84 L320 134 L320 180 L0 180 Z" fill="#A5D6A7"/>'
+      +tiers+'<rect x="213" y="22" width="14" height="14" fill="#3FA796"/><path d="M220 22 L220 6"/>'
+      +'<rect x="198" y="148" width="44" height="18" fill="#3FA796"/><rect x="0" y="164" width="320" height="16" fill="#7BC58A"/>'
+      +'<path d="M40 92 L40 104 M80 82 L80 94" fill="none"/><ellipse cx="40" cy="122" rx="14" ry="18" fill="#F2604F"/><rect x="34" y="102" width="12" height="5" fill="#FFC93C"/><path d="M40 140 L40 152" fill="none"/>'
+      +'<ellipse cx="82" cy="110" rx="11" ry="14" fill="#F2604F"/><rect x="77" y="94" width="10" height="5" fill="#FFC93C"/><path d="M82 124 L82 134" fill="none"/>');
+  }
+  if(n.indexOf('บาหลี')>=0||n.indexOf('ทะเล')>=0||n.indexOf('เกาะ')>=0){
+    return svgWrap('<rect width="320" height="180" fill="#FFE9A8" stroke="none"/><circle cx="76" cy="56" r="26" fill="#FF9F43"/>'
+      +'<rect x="0" y="116" width="320" height="64" fill="#5FC9E8"/><path d="M10 132 q10 -8 20 0 t20 0 t20 0 M170 140 q10 -8 20 0 t20 0 t20 0" fill="none" stroke-width="2.5"/>'
+      +'<rect x="0" y="152" width="320" height="28" fill="#F6D9A0"/>'
+      +'<path d="M100 152 L100 62 L108 62 L108 74 L116 74 L116 88 L124 88 L124 102 L134 102 L134 152 Z" fill="#B89B7A"/>'
+      +'<path d="M180 152 L180 62 L172 62 L172 74 L164 74 L164 88 L156 88 L156 102 L146 102 L146 152 Z" fill="#B89B7A"/>'
+      +'<path d="M256 164 Q266 112 248 72" fill="none" stroke-width="7"/><path d="M256 164 Q266 112 248 72" fill="none" stroke="#9B6B3F" stroke-width="3"/>'
+      +'<ellipse cx="228" cy="72" rx="24" ry="8" transform="rotate(-22 228 72)" fill="#6BBF6A"/><ellipse cx="270" cy="68" rx="24" ry="8" transform="rotate(22 270 68)" fill="#6BBF6A"/>'
+      +'<ellipse cx="236" cy="56" rx="20" ry="7" transform="rotate(-62 236 56)" fill="#7ED07C"/><ellipse cx="262" cy="56" rx="20" ry="7" transform="rotate(62 262 56)" fill="#7ED07C"/>');
+  }
+  return svgWrap('<rect width="320" height="180" fill="#D8EEF5" stroke="none"/><path d="M0 150 Q80 120 160 146 T320 140 L320 180 L0 180 Z" fill="#8FCB7E"/>'
+    +'<path d="M160 118 C130 84 138 44 160 44 C182 44 190 84 160 118 Z" fill="#F2604F"/><circle cx="160" cy="76" r="10" fill="#FFFFFF"/>');
+}
+function photoHtml(i){
+  if(S.photos[i])return '<img src="'+S.photos[i]+'" alt="">';
+  return sceneSvg(S.options[i]);
+}
+function readPhoto(file,i){
+  var fr=new FileReader();
+  fr.onload=function(){var im=new Image();im.onload=function(){
+    var sc=Math.min(1,800/im.width),c=document.createElement('canvas');
+    c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    try{S.photos[i]=c.toDataURL('image/jpeg',.82)}catch(e){S.photos[i]=fr.result}
+    renderAdmin();
+  };im.src=fr.result};
+  fr.readAsDataURL(file);
+}
+function introHtml(){
+  var sorted=S.roles.filter(function(r){return r.count>0&&r.on!==false}).sort(function(a,b){return b.score-a.score});
+  var minS=Math.min.apply(null,sorted.map(function(r){return r.score}));
+  var half=Math.ceil(sorted.length/2),rowsW=[0,0];
+  var cells=sorted.map(function(r,i){
+    var w=40+(r.score-minS)*7;rowsW[i<half?0:1]+=w;
+    return {w:w,html:'<div class="c" style="flex:'+w+' 1 0"><img src="'+img(r.id,i%2?'f':'m')+'" alt=""><b'+(r.score<0?' class="n"':'')+'>'+(r.score>0?'+':'')+r.score+'</b></div>'};
+  });
+  var maxW=Math.max(rowsW[0],rowsW[1],1);
+  var crowd=[0,1].map(function(k){
+    var part=cells.slice(k?half:0,k?cells.length:half).map(function(c){return c.html}).join('');
+    return '<div class="crow" style="width:'+Math.round(rowsW[k]/maxW*100)+'%">'+part+'</div>';
+  }).join('');
+  var rows=sorted.map(function(r){
+    var nm=r.m===r.f?r.m:r.m+' / '+r.f;
+    return '<div class="irow"><span class="pp"><img src="'+img(r.id,'m')+'" alt=""><img src="'+img(r.id,'f')+'" alt=""></span>'
+      +'<span class="nm">'+esc(nm)+'<small>'+r.count+' คน · '+esc(r.duty)+'</small></span>'
+      +'<span class="chip '+(r.score<0?'neg':'pos')+'">'+(r.score>0?'+':'')+r.score+'</span></div>';
+  }).join('');
+  var opts=S.options.map(esc).join(' / ');
+  return '<section class="card hero"><h2>ทุกคนเท่าเทียมกัน เพียงแต่บางคนเท่าเทียมกว่าคนอื่น</h2>'
+    +'<div class="crowd" aria-hidden="true">'+crowd+'</div>'
+    +'<p class="sub">ตัวยิ่งสูง เสียงยิ่งดัง ตัวเลขใต้รูปคือน้ำหนักเสียงของแต่ละบทบาท</p>'
+    +'<div class="row" style="justify-content:center"><button class="btn" id="bIntro">เข้าใจแล้ว เริ่มเลย</button></div></section>'
+    +'<section class="card"><h2>กติกา</h2><ol class="rules">'
+    +'<li><span>ใส่ชื่อเล่น เลือกสไตล์ชายหรือหญิง แล้วระบบสุ่มบทบาทให้ ไม่มีสิทธิ์เลือก</span></li>'
+    +'<li><span>แต่ละบทบาทมีคะแนนไม่เท่ากัน นั่นคือน้ำหนักเสียงของคุณ ขอทานติดลบ</span></li>'
+    +'<li><span>โหวตได้ครั้งเดียว เลือก '+opts+' ส่งแล้วแก้ไม่ได้</span></li>'
+    +'<li><span>ใครได้บทบาทอะไร และใครโหวตอะไร ซ่อนไว้จนแอดมินกดเปิดผล</span></li>'
+    +'<li><span>คะแนนบทบาทของทุกคนที่โหวตตัวเลือกไหน จะรวมเข้าตัวเลือกนั้น รวมสูงสุดชนะ เสมอให้ดูจำนวนคนโหวต เสมออีกให้สุ่ม</span></li>'
+    +'<li><span>บทบาทที่ได้ คือหน้าที่ของคุณตลอดทริปจริง</span></li></ol></section>'
+    +'<section class="card"><h2>บทบาทและคะแนน</h2>'+rows+'</section>'
+    +'<div class="row" style="justify-content:center"><button class="btn primary" id="bIntro2" style="width:100%">เข้าใจแล้ว เริ่มเลย</button></div>';
+}
+function roleTable(me){
+  var rows=S.roles.filter(function(r){return (r.on!==false&&r.count>0)||r.id===me.role}).sort(function(a,b){return b.score-a.score}).map(function(r){
+    var nm=r.m===r.f?r.m:r.m+' / '+r.f;
+    return '<div class="r'+(r.id===me.role?' mine':'')+'"><img src="'+img(r.id,me.gender)+'" alt="">'
+      +'<span class="nm">'+esc(nm)+'<small>'+r.count+' คน'+(r.id===me.role?' · บทบาทของคุณ':'')+'</small></span>'
+      +'<span class="chip '+(r.score<0?'neg':'pos')+'">'+(r.score>0?'+':'')+r.score+'</span></div>';
+  }).join('');
+  return '<section class="card"><h2>บทบาทและคะแนนทั้งหมด</h2><p class="note" style="margin:0">ทุกคนเห็นตารางนี้เหมือนกัน แต่ไม่รู้ว่าใครได้บทบาทไหน</p><div class="rt">'+rows+'</div></section>';
+}
+function renderPlay(){
+  var v=$('#v-play'),me=meP(),h='';
+  if(S.phase==='reveal'){
+    h+='<div class="msg">เปิดผลแล้ว ไปดูกันที่แท็บ 3 <button class="btn primary" data-tab="result" style="margin-left:8px">ดูผล</button></div>';
+  }
+  if(!me){
+    if(S.phase==='open'&&!S.introSeen){v.innerHTML=h+introHtml();return}
+    var full=!slotsLeft().length||S.players.length>=S.target;
+    if(S.phase==='open'&&!full){
+      h+='<section class="card"><h2>เข้าห้องโหวต</h2>'
+        +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นของคุณ<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ"></label>'
+        +'<p class="fld" style="margin-top:14px">เลือกสไตล์ตัวละคร</p>'
+        +'<div class="seg"><label><input type="radio" name="g" value="m" checked><img src="'+img('guide','m')+'" alt="">ชาย</label>'
+        +'<label><input type="radio" name="g" value="f"><img src="'+img('guide','f')+'" alt="">หญิง</label></div>'
+        +'<button class="btn primary" id="bJoin" style="width:100%">เข้าห้องและสุ่มบทบาท</button>'
+        +'<p class="note" id="joinErr" role="alert"></p>'
+        +'<p class="note">ตอนนี้มี '+S.players.length+' จาก '+S.target+' คน</p>'
+        +'<div class="row"><button class="btn ghost" id="bRules">ดูกติกาอีกครั้ง</button></div></section>';
+    }else if(S.phase==='open'){
+      h+='<div class="msg bad">ห้องเต็มแล้ว ไม่มีที่ว่างหรือบทบาทเหลือ ให้แอดมินเพิ่มจำนวนผู้เล่นหรือบทบาท</div>';
+    }
+    v.innerHTML=h;return;
+  }
+  h+=roleCard(me);
+  if(me.flipped)h+=roleTable(me);
+  if(me.flipped&&me.vote==null&&S.phase==='open'){
+    h+='<section class="card"><h2>โหวตเลย แก้ไม่ได้นะ</h2><p class="note" style="margin:0">พลังโหวตของคุณคือ '+(roleOf(me).score>0?'+':'')+roleOf(me).score+' ดูตารางบทบาทด้านบนประกอบการตัดสินใจ</p><div class="opts">'
+      +S.options.map(function(o,i){return '<button class="opt" data-pick="'+i+'" aria-pressed="'+(S.pending===i)+'"><span class="pic">'+photoHtml(i)+'</span><span class="cap"><span>'+esc(o)+'</span><span class="tick"></span></span></button>'}).join('')
+      +'</div><div class="row"><button class="btn primary" id="bSend"'+(S.pending==null?' disabled':'')+'>'
+      +(S.confirming?'ยืนยันส่งจริง ย้อนกลับไม่ได้':'ส่งโหวต')+'</button>'
+      +(S.confirming?'<button class="btn ghost" id="bBack">เปลี่ยนใจ</button>':'')+'</div></section>';
+  }else if(me.vote!=null){
+    h+='<section class="card"><h2>ส่งโหวตแล้ว</h2><p>รอเพื่อนโหวตให้ครบ แล้วแอดมินจะกดเปิดผล ใครโหวตอะไรจะไม่โชว์จนถึงตอนเปิดผล</p>'
+      +'<div class="prog">'+S.players.map(function(p){return '<span class="who'+(p.vote!=null?' done':'')+'">'+esc(p.name)+(p.vote!=null?' ✓':'')+'</span>'}).join('')+'</div></section>';
+  }
+  v.innerHTML=h;
+}
+function playClick(e){
+  var el=e.target;
+  var flip=el.closest('#flip');
+  if(flip){var me=meP();if(me&&!me.flipped){me.flipped=true;flip.classList.add('on');setTimeout(function(){if(S.tab==='play')renderPlay()},750)}return}
+  var pk=el.closest('[data-pick]');
+  if(pk){S.pending=+pk.dataset.pick;S.confirming=false;renderPlay();return}
+  if(el.closest('#bIntro')||el.closest('#bIntro2')){S.introSeen=true;renderPlay();window.scrollTo(0,0);return}
+  if(el.closest('#bRules')){S.introSeen=false;renderPlay();window.scrollTo(0,0);return}
+  if(el.closest('#bBack')){S.confirming=false;renderPlay();return}
+  if(el.closest('#bSend')){
+    var m=meP();if(!m||S.pending==null)return;
+    if(!S.confirming){S.confirming=true;renderPlay();return}
+    m.vote=S.pending;S.pending=null;S.confirming=false;renderPlay();return;
+  }
+  if(el.closest('#bJoin')){
+    var name=$('#pName').value.trim(),err=$('#joinErr');
+    var g=($('input[name="g"]:checked')||{}).value||'m';
+    if(!name){err.textContent='ใส่ชื่อเล่นก่อนนะ';err.className='note warn';return}
+    if(S.players.some(function(p){return p.name===name})){err.textContent='ชื่อนี้มีคนใช้แล้ว ลองชื่ออื่น';err.className='note warn';return}
+    var p=addPlayer(name,g,false);
+    if(!p){err.textContent='ไม่มีบทบาทเหลือแล้ว';err.className='note warn';return}
+    S.meId=p.id;S.pending=null;S.confirming=false;renderPlay();
+  }
+}
+$('#v-play').addEventListener('click',playClick);
+$('#v-play').addEventListener('keydown',function(e){
+  if((e.key==='Enter'||e.key===' ')&&e.target.id==='flip'){e.preventDefault();playClick(e)}
+});
+
+/* ---------- result ---------- */
+function board(list,done){
+  var t=totals(list),mx=Math.max(1,Math.max.apply(null,t.map(function(x){return Math.abs(x.total)})));
+  var lead=-1;
+  if(list.length){var top=Math.max.apply(null,t.map(function(x){return x.total}));var c=t.filter(function(x){return x.total===top});if(c.length===1)lead=c[0].i}
+  if(done)lead=pickWinner(t,S.tieSeed).w.i;
+  return '<div class="board">'+t.map(function(x){
+    return '<div class="bar'+(x.i===lead?' lead':'')+'"><span class="nm">'+esc(x.name)+'</span>'
+      +'<div class="track"><div class="fill'+(x.total<0?' neg':'')+'" data-w="'+Math.round(Math.abs(x.total)/mx*100)+'"></div></div>'
+      +'<span class="val">'+(x.total>0?'+':'')+x.total+'<small>'+x.voters+' คน'+(x.i===lead?(done?' · ชนะ':' · นำ'):'')+'</small></span></div>';
+  }).join('')+'</div>';
+}
+function animateBars(){
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    document.querySelectorAll('#v-result .fill').forEach(function(f){f.style.width=f.dataset.w+'%'});
+  })});
+}
+function confetti(box){
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  var cols=['#FFC93C','#FF9DB8','#6FD3B5','#F2604F','#FFFFFF'];
+  for(var i=0;i<36;i++){var s=document.createElement('span');s.className='conf';
+    s.style.left=rnd(100)+'%';s.style.background=cols[rnd(cols.length)];s.style.animationDelay=(Math.random()*.8)+'s';box.appendChild(s)}
+}
+function summaryText(){
+  var lines=S.players.map(function(p){return p.name+' = '+roleName(p)+' ('+roleOf(p).duty+')'});
+  return 'บทบาทตลอดทริป\n'+lines.join('\n');
+}
+function renderResult(){
+  var v=$('#v-result'),n=S.players.length,h='';
+  if(S.phase!=='reveal'){
+    h+='<section class="card"><h2>ยังไม่เปิดผล</h2><p>โหวตแล้ว '+votedCount()+' จาก '+n+' คน บทบาท คะแนน และโหวตของแต่ละคนยังถูกซ่อนไว้</p>'
+      +'<div class="rg">'+S.players.map(function(p){return '<div class="pc hide"><img src="chars/mystery.png" alt=""><b>'+esc(p.name)+'</b><span class="vt">'+(p.vote!=null?'โหวตแล้ว':'ยังไม่โหวต')+'</span></div>'}).join('')+'</div>'
+      +'<div class="row"><button class="btn primary" id="bGo"'+(canReveal()?'':' disabled')+'>เปิดผล (ปุ่มของแอดมิน)</button></div>'
+      +'<p class="note">'+(canReveal()?'ทุกคนโหวตครบแล้ว':'ต้องให้ทุกคนโหวตครบก่อน ไปแท็บ 1 กดเติมเพื่อนจำลองได้')+'</p></section>';
+    v.innerHTML=h;
+    var g=$('#bGo');if(g)g.onclick=startReveal;
+    return;
+  }
+  var byId={};S.players.forEach(function(p){byId[p.id]=p});
+  var shownList=S.order.slice(0,S.shown).map(function(id){return byId[id]});
+  var done=S.shown>=S.order.length;
+  h+='<section class="card"><h2>คะแนนรวมตอนนี้</h2>'+board(shownList,done)+'</section>';
+  if(!done){
+    h+='<div class="row"><button class="btn primary" id="bNext">เปิดคนถัดไป</button><button class="btn" id="bAll">เปิดทั้งหมด</button><span class="chip" style="align-self:center">เปิดแล้ว '+S.shown+'/'+S.order.length+'</span></div>';
+  }
+  h+='<div class="rg">'+S.order.map(function(id,i){
+    var p=byId[id];
+    if(i>=S.shown)return '<div class="pc hide"><img src="chars/mystery.png" alt=""><b>'+esc(p.name)+'</b><span class="vt">ยังไม่เปิด</span></div>';
+    var r=roleOf(p);
+    return '<div class="pc'+(i===S.shown-1&&!done?' pop':'')+'"><img src="'+img(r.id,p.gender)+'" alt=""><b>'+esc(p.name)+'</b>'
+      +'<span class="rn">'+esc(roleName(p))+'</span>'
+      +'<span class="chip '+(r.score<0?'neg':'pos')+'">'+(r.score>0?'+':'')+r.score+' คะแนน</span>'
+      +'<span class="vt">โหวต '+esc(S.options[p.vote]||'-')+'</span></div>';
+  }).join('')+'</div>';
+  if(done){
+    var res=pickWinner(totals(S.players),S.tieSeed);
+    var why={score:'ชนะด้วยคะแนนรวมสูงสุด',voters:'คะแนนรวมเท่ากัน ตัดสินด้วยจำนวนคนโหวตที่มากกว่า',random:'เสมอทั้งคะแนนและจำนวนคน ให้ดวงตัดสิน'}[res.why];
+    var left=S.leftover.map(function(id){var r=S.roles.filter(function(x){return x.id===id})[0];return r.m===r.f?r.m.replace('(ชื่อ)','ใคร'):r.m+' / '+r.f}).join(', ');
+    h+='<section class="card win" id="winBox"><div class="winpic">'+photoHtml(res.w.i)+'</div><h2>ไป '+esc(res.w.name)+' กัน!</h2>'
+      +'<p class="why">รวม '+(res.w.total>0?'+':'')+res.w.total+' คะแนน จาก '+res.w.voters+' คน</p><p class="why">'+why+'</p></section>';
+    if(S.leftover.length)h+='<section class="card"><h2>การ์ดปริศนา</h2><p>บทบาทที่ไม่มีใครสุ่มได้คือ <b>'+esc(left)+'</b></p></section>';
+    h+='<section class="card"><h2>หน้าที่ตลอดทริป</h2><div class="prog">'
+      +S.players.map(function(p){return '<span class="who">'+esc(p.name)+' · '+esc(roleName(p))+'</span>'}).join('')+'</div>'
+      +'<div class="row"><button class="btn" id="bCopy">คัดลอกสรุปบทบาท</button><button class="btn ghost" id="bAgain">เล่นใหม่ (รีเซ็ตเดโม)</button></div>'
+      +'<textarea class="copybox" id="copyBox" readonly hidden aria-label="สรุปบทบาท"></textarea></section>';
+  }
+  v.innerHTML=h;
+  animateBars();
+  if(done){confetti($('#winBox'))}
+}
+$('#v-result').addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.id==='bNext'){S.shown=Math.min(S.order.length,S.shown+1);renderResult();return}
+  if(b.id==='bAll'){S.shown=S.order.length;renderResult();return}
+  if(b.id==='bAgain'){seedDemo();setTab('play');return}
+  if(b.id==='bCopy'){
+    var txt=summaryText(),box=$('#copyBox');
+    var show=function(){box.hidden=false;box.value=txt;box.focus();box.select()};
+    try{navigator.clipboard.writeText(txt).then(function(){b.textContent='คัดลอกแล้ว'},show)}catch(err){show()}
+  }
+});
+
+/* ---------- boot ---------- */
+document.addEventListener('keydown',function(e){});
+window.addEventListener('hashchange',function(){var h=location.hash.replace('#','');if(['admin','play','result'].indexOf(h)>=0&&h!==S.tab)setTab(h)});
+seedDemo();
+var h0=location.hash.replace('#','');
+setTab(['admin','play','result'].indexOf(h0)>=0?h0:'play');
+})();
+</script>
+</body>
+</html>

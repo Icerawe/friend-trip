@@ -1,0 +1,700 @@
+"""Trip Vote: FastAPI + Postgres backend.
+
+Behaviour reference: index.html (draft) + CHANGELOG.md, with spec/workflow.md on top:
+- players draw a role once; it carries across polls until the admin resets roles
+- the admin runs one poll ("เรื่อง") at a time: draft -> open -> closed
+- a poll closes and shows its result by itself once every player has voted
+- role scores are re-drawn every day (Asia/Bangkok) in -N..+N; a vote keeps the score of the day it was cast
+- a returning player just picks their own name
+
+Visibility rule (CHANGELOG 1.2): other players' roles and votes never leave the
+server before they are revealed, so /api/state only sends what the caller may see.
+"""
+
+import json
+import os
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import psycopg
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parent.parent
+COOKIE = "tv_token"
+ORIGINAL9 = ["guide", "loan", "rider", "diplomat", "doctor", "foodie", "guard", "local", "beggar"]
+MAX_PHOTO = 3 * 1024 * 1024
+PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
+MIN_OPTIONS, MAX_OPTIONS = 2, 6
+HISTORY_LIMIT = 20
+PIN_MAX_FAILS, PIN_LOCK_MINUTES = 5, 5
+
+
+def conninfo() -> str:
+    if url := os.environ.get("DATABASE_URL"):
+        return url
+    return make_conninfo(
+        host=os.environ["DB_HOST"],
+        port=os.environ.get("DB_PORT", "5432"),
+        user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        dbname=os.environ.get("DB_NAME", "postgres"),
+        sslmode=os.environ.get("DB_SSLMODE", "require"),
+    )
+
+
+SCHEMA = os.environ.get("DB_SCHEMA", "tripvote")
+
+
+def _configure(conn: psycopg.Connection) -> None:
+    conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(SCHEMA)))
+    conn.commit()
+
+
+pool = ConnectionPool(
+    conninfo(),
+    min_size=1,
+    max_size=int(os.environ.get("DB_POOL_MAX", "5")),
+    # prepare_threshold=None keeps it working behind Supabase's transaction pooler too
+    kwargs={"row_factory": dict_row, "prepare_threshold": None},
+    configure=_configure,
+    open=False,
+)
+
+
+def migrate() -> None:
+    with pool.connection() as c:
+        c.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(SCHEMA)))
+        _configure(c)
+        c.execute((ROOT / "app" / "schema.sql").read_text())
+        roles = json.loads((ROOT / "roles.json").read_text())["roles"]
+        for i, r in enumerate(roles):
+            c.execute(
+                """INSERT INTO tv_roles (id, name_m, name_f, score, count, enabled, duty, sort)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
+                (r["id"], r["name_m"], r["name_f"], r["score"], r["count"], r.get("on", True), r["duty"], i),
+            )
+        with c.cursor() as cur:
+            # Polls left by the older admin-driven reveal flow, or that were complete before auto-close existed.
+            cur.execute("UPDATE tv_polls SET status = 'closed', shown = cardinality(reveal_order) WHERE status = 'reveal'")
+            cur.execute("SELECT id FROM tv_polls WHERE status = 'open'")
+            for p in cur.fetchall():
+                finish_if_complete(cur, p["id"])
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    pool.open(wait=True)
+    migrate()
+    yield
+    pool.close()
+
+
+app = FastAPI(title="Trip Vote", lifespan=lifespan)
+
+
+# ---------- helpers ----------
+
+def err(status: int, msg: str) -> HTTPException:
+    return HTTPException(status, msg)
+
+
+def is_admin(key: str) -> bool:
+    real = os.environ.get("ADMIN_KEY", "")
+    return bool(real) and secrets.compare_digest(key.encode(), real.encode())
+
+
+def require_admin(x_admin_key: str = Header("")) -> None:
+    if not is_admin(x_admin_key):
+        raise err(401, "รหัสแอดมินไม่ถูกต้อง")
+
+
+def find_me(cur, token: str | None):
+    try:
+        tok = uuid.UUID(token or "")
+    except ValueError:
+        return None
+    cur.execute("SELECT * FROM tv_players WHERE token = %s", (tok,))
+    return cur.fetchone()
+
+
+def lock(cur, mode: str = "UPDATE") -> dict:
+    """Global lock on the settings row: joins, role edits and poll transitions run one at a time."""
+    cur.execute(f"SELECT * FROM tv_room WHERE id = 1 FOR {mode}")
+    return cur.fetchone()
+
+
+def free_slots(cur) -> list[str]:
+    """One entry per undrawn slot of each enabled role (CHANGELOG rule 2)."""
+    cur.execute(
+        """SELECT r.id, r.count - count(p.id) AS free
+           FROM tv_roles r LEFT JOIN tv_players p ON p.role_id = r.id
+           WHERE r.enabled GROUP BY r.id, r.sort ORDER BY r.sort"""
+    )
+    return [row["id"] for row in cur.fetchall() for _ in range(max(0, row["free"]))]
+
+
+TODAY = "(now() AT TIME ZONE 'Asia/Bangkok')::date"
+
+
+def today_scores(cur) -> tuple[str, dict[str, int]]:
+    """Today's score per role, set on the first request of the day.
+
+    New numbers are drawn only when no poll is open; while one is open, the previous
+    day's scores carry over so a vote never changes weight halfway through.
+    """
+    cur.execute(f"SELECT EXISTS (SELECT 1 FROM tv_daily_scores WHERE day = {TODAY}) AS x")
+    if not cur.fetchone()["x"]:
+        cur.execute("SELECT max(day) AS d FROM tv_daily_scores")
+        last = cur.fetchone()["d"]
+        cur.execute("SELECT EXISTS (SELECT 1 FROM tv_polls WHERE status = 'open') AS x")
+        if cur.fetchone()["x"] and last:
+            cur.execute(
+                f"""INSERT INTO tv_daily_scores (day, role_id, score)
+                    SELECT {TODAY}, role_id, score FROM tv_daily_scores WHERE day = %s
+                    ON CONFLICT DO NOTHING""",
+                (last,),
+            )
+        # first day ever, a carried-over set missing a role, or nothing open: draw in -N..+N
+        cur.execute(
+            f"""INSERT INTO tv_daily_scores (day, role_id, score)
+                SELECT {TODAY}, r.id, floor(random() * (2 * m.score_range + 1))::int - m.score_range
+                FROM tv_roles r CROSS JOIN tv_room m WHERE m.id = 1
+                ON CONFLICT DO NOTHING"""
+        )
+    cur.execute(f"SELECT {TODAY} AS day")
+    day = cur.fetchone()["day"]
+    cur.execute("SELECT role_id, score FROM tv_daily_scores WHERE day = %s", (day,))
+    return day.isoformat(), {r["role_id"]: r["score"] for r in cur.fetchall()}
+
+
+def held_roles(cur) -> set[str]:
+    cur.execute("SELECT DISTINCT role_id FROM tv_players")
+    return {r["role_id"] for r in cur.fetchall()}
+
+
+def active_poll(cur) -> dict | None:
+    cur.execute("SELECT * FROM tv_polls WHERE status <> 'closed'")
+    return cur.fetchone()
+
+
+def get_poll(cur, pid: int) -> dict:
+    cur.execute("SELECT * FROM tv_polls WHERE id = %s", (pid,))
+    poll = cur.fetchone()
+    if not poll:
+        raise err(404, "ไม่มีเรื่องนี้")
+    return poll
+
+
+def vote_count(cur, pid: int) -> int:
+    cur.execute("SELECT count(*) AS n FROM tv_votes WHERE poll_id = %s", (pid,))
+    return cur.fetchone()["n"]
+
+
+def options_editable(cur, poll: dict) -> None:
+    """Adding/removing choices is allowed until the first vote (CHANGELOG rule 8)."""
+    if poll["status"] not in ("draft", "open") or vote_count(cur, poll["id"]):
+        raise err(409, "มีคนโหวตแล้ว เพิ่มหรือลบตัวเลือกไม่ได้")
+
+
+def finish_poll(cur, pid: int) -> None:
+    """Close an open poll and fix its result: shuffled card order, tie-break seed, unused role slots."""
+    cur.execute("SELECT id FROM tv_votes WHERE poll_id = %s", (pid,))
+    order = [v["id"] for v in cur.fetchall()]
+    secrets.SystemRandom().shuffle(order)
+    cur.execute(
+        """UPDATE tv_polls SET status = 'closed', reveal_order = %s, shown = %s, tie_seed = %s, leftover = %s
+           WHERE id = %s AND status = 'open'""",
+        (order, len(order), secrets.randbelow(1000), free_slots(cur), pid),
+    )
+
+
+def finish_if_complete(cur, pid: int) -> None:
+    """Everyone in the room has voted (and there are at least 2 players) -> close and show the result."""
+    cur.execute(
+        """SELECT count(*) AS players, count(v.id) AS voted FROM tv_players p
+           LEFT JOIN tv_votes v ON v.player_id = p.id AND v.poll_id = %s""",
+        (pid,),
+    )
+    row = cur.fetchone()
+    if row["players"] >= 2 and row["voted"] == row["players"]:
+        finish_poll(cur, pid)
+
+
+def set_cookie(request: Request, response: Response, token) -> None:
+    response.set_cookie(
+        COOKIE, str(token), max_age=60 * 60 * 24 * 90, httponly=True, samesite="lax",
+        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
+    )
+
+
+# ---------- public ----------
+
+@app.get("/api/state")
+def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+    admin = is_admin(x_admin_key)
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute("SELECT target, score_range FROM tv_room WHERE id = 1")
+        room = cur.fetchone()
+        target = room["target"]
+        score_day, scores = today_scores(cur)
+        cur.execute("SELECT * FROM tv_roles ORDER BY sort")
+        roles = cur.fetchall()
+        cur.execute("SELECT id, token, name, gender, role_id, flipped FROM tv_players ORDER BY created_at")
+        players = cur.fetchall()
+        slots = free_slots(cur)
+        current = active_poll(cur)
+        cur.execute("SELECT * FROM tv_polls WHERE status = 'closed' ORDER BY id DESC LIMIT %s", (HISTORY_LIMIT,))
+        closed = cur.fetchall()
+        ids = [p["id"] for p in closed] + ([current["id"]] if current else [])
+        cur.execute(
+            """SELECT id, poll_id, name, photo_rev, photo IS NOT NULL AS has_photo
+               FROM tv_options WHERE poll_id = ANY(%s) ORDER BY pos, id""",
+            (ids,),
+        )
+        options = {i: [] for i in ids}
+        for o in cur.fetchall():
+            options[o["poll_id"]].append(o)
+        cur.execute("SELECT * FROM tv_votes WHERE poll_id = ANY(%s)", (ids,))
+        votes = {i: [] for i in ids}
+        for v in cur.fetchall():
+            votes[v["poll_id"]].append(v)
+
+    me = next((p for p in players if tv_token and str(p["token"]) == tv_token), None)
+    needed = {me["role_id"]} if me else set()
+
+    def poll_out(p: dict | None) -> dict | None:
+        if not p:
+            return None
+        if p["status"] == "draft" and not admin:
+            return {"id": p["id"], "status": "draft"}  # players don't see the draft yet
+        vs = votes[p["id"]]
+        mine = next((v for v in vs if me and v["player_id"] == me["id"]), None)
+        out = {
+            "id": p["id"], "title": p["title"], "status": p["status"],
+            "options": [
+                {"id": o["id"], "name": o["name"],
+                 "photo": f"/api/options/{o['id']}/photo?v={o['photo_rev']}" if o["has_photo"] else None}
+                for o in options[p["id"]]
+            ],
+            "voted": [str(v["player_id"]) for v in vs if v["player_id"]],
+            "vote_count": len(vs),
+            "my_vote": mine and mine["option_id"],
+            "reveal": None,
+        }
+        if p["status"] == "closed":  # results are only ever sent for closed polls
+            by_id = {v["id"]: v for v in vs}
+            order = [by_id[i] for i in p["reveal_order"] if i in by_id]
+            needed.update(v["role_id"] for v in order)
+            needed.update(p["leftover"])
+            out["reveal"] = {
+                "total": len(order),
+                "shown": [
+                    {"id": v["id"], "name": v["player_name"], "gender": v["gender"], "role_id": v["role_id"],
+                     "weight": v["weight"], "vote": v["option_id"]}
+                    for v in order
+                ],
+                "done": True,
+                "tie_seed": p["tie_seed"],
+                "leftover": p["leftover"],
+            }
+        return out
+
+    cur_out, hist_out = poll_out(current), [poll_out(p) for p in closed]
+    out = {
+        "target": target,
+        "score_day": score_day,
+        "score_range": room["score_range"],
+        "free_slots": len(slots),
+        "roles": [
+            {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty")}, "score": scores.get(r["id"], 0)}
+            for r in roles
+            if admin or (r["enabled"] and r["count"] > 0) or r["id"] in needed
+        ],
+        "players": [{"id": str(p["id"]), "name": p["name"]} for p in players],
+        "me": me and {
+            "id": str(me["id"]), "name": me["name"], "gender": me["gender"],
+            "role_id": me["role_id"], "flipped": me["flipped"],
+        },
+        "current": cur_out,
+        "history": hist_out,
+    }
+    if admin:
+        out["admin"] = {"held": sorted({p["role_id"] for p in players})}
+    return out
+
+
+class JoinIn(BaseModel):
+    name: str = Field(min_length=1, max_length=12)
+    gender: str = Field(pattern="^[mf]$")
+    pin: int = Field(ge=0, le=99)
+
+
+@app.post("/api/join")
+def join(body: JoinIn, request: Request, response: Response):
+    name = body.name.strip()
+    if not name:
+        raise err(422, "ใส่ชื่อเล่นก่อนนะ")
+    with pool.connection() as c, c.cursor() as cur:
+        room = lock(cur)  # two people can't draw the same last slot
+        cur.execute("SELECT count(*) AS n, coalesce(bool_or(name = %s), false) AS taken FROM tv_players", (name,))
+        row = cur.fetchone()
+        if row["taken"]:
+            raise err(409, "ชื่อนี้มีคนใช้แล้ว ถ้าเป็นคุณให้กดเลือกชื่อด้านล่าง")
+        if row["n"] >= room["target"]:
+            raise err(409, "ห้องเต็มแล้ว")
+        slots = free_slots(cur)
+        if not slots:
+            raise err(409, "ไม่มีบทบาทเหลือแล้ว")
+        cur.execute(
+            "INSERT INTO tv_players (name, gender, role_id, pin) VALUES (%s,%s,%s,%s) RETURNING token",
+            (name, body.gender, secrets.choice(slots), body.pin),
+        )
+        token = cur.fetchone()["token"]
+    set_cookie(request, response, token)
+    return {"ok": True}
+
+
+class LoginIn(BaseModel):
+    player_id: uuid.UUID
+    pin: int = Field(ge=0, le=99)
+
+
+@app.post("/api/login")
+def login(body: LoginIn, request: Request, response: Response):
+    """Returning player picks their name and enters their PIN. Too many wrong PINs lock the name for a while."""
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute(
+            "SELECT token, pin, pin_locked_until > now() AS locked FROM tv_players WHERE id = %s FOR UPDATE",
+            (body.player_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise err(404, "ไม่มีชื่อนี้แล้ว")
+        if row["locked"]:
+            raise err(429, f"ใส่ PIN ผิดหลายครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
+        if row["pin"] is None:
+            raise err(409, "ชื่อนี้ยังไม่มี PIN ให้แอดมินลบชื่อออก แล้วเข้าห้องใหม่")
+        if row["pin"] != body.pin:
+            cur.execute(
+                """UPDATE tv_players SET pin_fails = pin_fails + 1,
+                       pin_locked_until = CASE WHEN pin_fails + 1 >= %s
+                                               THEN now() + make_interval(mins => %s) END
+                   WHERE id = %s RETURNING pin_fails""",
+                (PIN_MAX_FAILS, PIN_LOCK_MINUTES, body.player_id),
+            )
+            fails = cur.fetchone()["pin_fails"]
+            if fails >= PIN_MAX_FAILS:
+                cur.execute("UPDATE tv_players SET pin_fails = 0 WHERE id = %s", (body.player_id,))
+                c.commit()
+                raise err(429, f"ใส่ PIN ผิด {PIN_MAX_FAILS} ครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
+            c.commit()  # keep the fail count even though we answer with an error
+            raise err(401, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
+        cur.execute("UPDATE tv_players SET pin_fails = 0, pin_locked_until = NULL WHERE id = %s", (body.player_id,))
+    set_cookie(request, response, row["token"])
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+@app.post("/api/flip")
+def flip(tv_token: str | None = Cookie(None)):
+    with pool.connection() as c, c.cursor() as cur:
+        me = find_me(cur, tv_token)
+        if not me:
+            raise err(401, "ยังไม่ได้เข้าห้อง")
+        cur.execute("UPDATE tv_players SET flipped = true WHERE id = %s", (me["id"],))
+    return {"ok": True}
+
+
+class VoteIn(BaseModel):
+    option_id: int
+
+
+@app.post("/api/vote")
+def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)  # one vote at a time, so exactly one voter sees "everyone has voted" and closes the poll
+        me = find_me(cur, tv_token)
+        if not me:
+            raise err(401, "ยังไม่ได้เข้าห้อง")
+        cur.execute(
+            """SELECT o.poll_id FROM tv_options o JOIN tv_polls p ON p.id = o.poll_id
+               WHERE o.id = %s AND p.status = 'open'""",
+            (body.option_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise err(409, "เรื่องนี้ปิดโหวตแล้ว หรือไม่มีตัวเลือกนี้")
+        _, scores = today_scores(cur)
+        cur.execute(
+            """INSERT INTO tv_votes (poll_id, player_id, option_id, weight, role_id, player_name, gender)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (poll_id, player_id) DO NOTHING""",
+            (row["poll_id"], me["id"], body.option_id, scores.get(me["role_id"], 0),
+             me["role_id"], me["name"], me["gender"]),
+        )
+        if cur.rowcount == 0:
+            raise err(409, "คุณโหวตเรื่องนี้ไปแล้ว แก้ไม่ได้")
+        finish_if_complete(cur, row["poll_id"])
+    return {"ok": True}
+
+
+@app.get("/api/options/{oid}/photo")
+def photo(oid: int):
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute("SELECT photo, photo_mime FROM tv_options WHERE id = %s", (oid,))
+        row = cur.fetchone()
+    if not row or row["photo"] is None:
+        raise err(404, "ไม่มีรูป")
+    return Response(bytes(row["photo"]), media_type=row["photo_mime"],
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+# ---------- admin: room & roles ----------
+
+admin = Depends(require_admin)
+
+
+@app.get("/api/admin/check", dependencies=[admin])
+def admin_check():
+    return {"ok": True}
+
+
+class RoomIn(BaseModel):
+    target: int | None = Field(None, ge=2, le=20)
+    score_range: int | None = Field(None, ge=1, le=20)
+
+
+@app.put("/api/admin/room", dependencies=[admin])
+def set_room(body: RoomIn):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if body.target is not None:
+            cur.execute("UPDATE tv_room SET target = %s WHERE id = 1", (body.target,))
+        if body.score_range is not None:
+            cur.execute("UPDATE tv_room SET score_range = %s WHERE id = 1", (body.score_range,))
+            # Re-draw today's scores with the new range, unless a poll is open: then the range waits
+            # for the next draw so the open vote keeps one set of weights.
+            if (active_poll(cur) or {}).get("status") != "open":
+                cur.execute(f"DELETE FROM tv_daily_scores WHERE day = {TODAY}")
+                return {"ok": True, "redrawn": True}
+    return {"ok": True, "redrawn": False}
+
+
+class RoleIn(BaseModel):
+    name_m: str | None = Field(None, min_length=1, max_length=60)
+    name_f: str | None = Field(None, min_length=1, max_length=60)
+    count: int | None = Field(None, ge=0, le=20)
+    enabled: bool | None = None
+
+
+@app.patch("/api/admin/roles/{rid}", dependencies=[admin])
+def patch_role(rid: str, body: RoleIn):
+    fields = body.model_dump(exclude_none=True)
+    if not fields:
+        return {"ok": True}
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if fields.get("enabled") is False and rid in held_roles(cur):
+            raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องรีเซ็ตบทบาทก่อน")
+        sets = ", ".join(f"{k} = %({k})s" for k in fields)  # keys come from the pydantic model, not the client
+        cur.execute(f"UPDATE tv_roles SET {sets} WHERE id = %(rid)s", {**fields, "rid": rid})
+        if cur.rowcount == 0:
+            raise err(404, "ไม่มีอาชีพนี้")
+    return {"ok": True}
+
+
+class PresetIn(BaseModel):
+    preset: str = Field(pattern="^(original9|all)$")
+
+
+@app.post("/api/admin/roles/preset", dependencies=[admin])
+def preset(body: PresetIn):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        held = held_roles(cur)
+        cur.execute("SELECT id, enabled FROM tv_roles")
+        skipped = 0
+        for r in cur.fetchall():
+            want = body.preset == "all" or r["id"] in ORIGINAL9
+            if not want and r["id"] in held:
+                skipped += 1
+                continue
+            if want != r["enabled"]:
+                cur.execute("UPDATE tv_roles SET enabled = %s WHERE id = %s", (want, r["id"]))
+    return {"ok": True, "skipped": skipped}
+
+
+@app.post("/api/admin/roles/reset", dependencies=[admin])
+def reset_roles():
+    """Everyone loses their role and must join again. Past poll results keep their snapshot."""
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        poll = active_poll(cur)
+        if poll and poll["status"] == "open":
+            raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยรีเซ็ตบทบาท")
+        cur.execute("DELETE FROM tv_players")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/players/{pid}", dependencies=[admin])
+def kick(pid: uuid.UUID):
+    """Remove one player (e.g. typo in name). Their slot goes back in the pool."""
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        poll = active_poll(cur)
+        if poll and poll["status"] == "open":
+            cur.execute("DELETE FROM tv_votes WHERE poll_id = %s AND player_id = %s", (poll["id"], pid))
+        cur.execute("DELETE FROM tv_players WHERE id = %s", (pid,))
+        if poll and poll["status"] == "open":
+            finish_if_complete(cur, poll["id"])  # the one we were waiting for may have been removed
+    return {"ok": True}
+
+
+# ---------- admin: polls ----------
+
+class TitleIn(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+@app.post("/api/admin/polls", dependencies=[admin])
+def create_poll(body: TitleIn):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if active_poll(cur):
+            raise err(409, "ยังมีเรื่องที่ไม่ได้ปิดอยู่ เปิดได้ทีละเรื่อง")
+        cur.execute("INSERT INTO tv_polls (title) VALUES (%s) RETURNING id", (body.title.strip(),))
+        pid = cur.fetchone()["id"]
+    return {"ok": True, "id": pid}
+
+
+@app.patch("/api/admin/polls/{pid}", dependencies=[admin])
+def rename_poll(pid: int, body: TitleIn):
+    with pool.connection() as c:
+        if c.execute("UPDATE tv_polls SET title = %s WHERE id = %s", (body.title.strip(), pid)).rowcount == 0:
+            raise err(404, "ไม่มีเรื่องนี้")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/polls/{pid}", dependencies=[admin])
+def delete_poll(pid: int):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if get_poll(cur, pid)["status"] != "draft":
+            raise err(409, "ลบได้เฉพาะเรื่องที่ยังไม่เปิดโหวต")
+        cur.execute("DELETE FROM tv_polls WHERE id = %s", (pid,))
+    return {"ok": True}
+
+
+@app.post("/api/admin/polls/{pid}/open", dependencies=[admin])
+def open_poll(pid: int):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if get_poll(cur, pid)["status"] != "draft":
+            raise err(409, "เรื่องนี้เปิดไปแล้ว")
+        cur.execute("SELECT count(*) AS n FROM tv_options WHERE poll_id = %s", (pid,))
+        n = cur.fetchone()["n"]
+        if not MIN_OPTIONS <= n <= MAX_OPTIONS:
+            raise err(409, f"ต้องมีตัวเลือก {MIN_OPTIONS} ถึง {MAX_OPTIONS} ตัวก่อนเปิดโหวต")
+        cur.execute("UPDATE tv_polls SET status = 'open' WHERE id = %s", (pid,))
+    return {"ok": True}
+
+
+@app.post("/api/admin/polls/{pid}/close", dependencies=[admin])
+def close_poll(pid: int):
+    """Close voting now, before everyone has voted, and show the result of the votes so far."""
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        if get_poll(cur, pid)["status"] != "open":
+            raise err(409, "เรื่องนี้ไม่ได้เปิดโหวตอยู่")
+        if not vote_count(cur, pid):
+            raise err(409, "ยังไม่มีใครโหวต ถ้าไม่ใช้เรื่องนี้แล้ว ให้ปล่อยไว้หรือรอโหวต")
+        finish_poll(cur, pid)
+    return {"ok": True}
+
+
+# ---------- admin: options ----------
+
+class OptionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@app.post("/api/admin/polls/{pid}/options", dependencies=[admin])
+def add_option(pid: int, body: OptionIn):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        options_editable(cur, get_poll(cur, pid))
+        cur.execute("SELECT count(*) AS n, coalesce(max(pos), -1) AS mx FROM tv_options WHERE poll_id = %s", (pid,))
+        row = cur.fetchone()
+        if row["n"] >= MAX_OPTIONS:
+            raise err(409, f"ตัวเลือกได้สูงสุด {MAX_OPTIONS} ตัว")
+        cur.execute("INSERT INTO tv_options (poll_id, pos, name) VALUES (%s,%s,%s)", (pid, row["mx"] + 1, body.name.strip()))
+    return {"ok": True}
+
+
+@app.patch("/api/admin/options/{oid}", dependencies=[admin])
+def rename_option(oid: int, body: OptionIn):
+    with pool.connection() as c:
+        if c.execute("UPDATE tv_options SET name = %s WHERE id = %s", (body.name.strip(), oid)).rowcount == 0:
+            raise err(404, "ไม่มีตัวเลือกนี้")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/options/{oid}", dependencies=[admin])
+def delete_option(oid: int):
+    with pool.connection() as c, c.cursor() as cur:
+        lock(cur)
+        cur.execute("SELECT poll_id FROM tv_options WHERE id = %s", (oid,))
+        row = cur.fetchone()
+        if not row:
+            raise err(404, "ไม่มีตัวเลือกนี้")
+        poll = get_poll(cur, row["poll_id"])
+        options_editable(cur, poll)
+        if poll["status"] == "open":
+            cur.execute("SELECT count(*) AS n FROM tv_options WHERE poll_id = %s", (poll["id"],))
+            if cur.fetchone()["n"] <= MIN_OPTIONS:
+                raise err(409, f"เปิดโหวตอยู่ ต้องมีอย่างน้อย {MIN_OPTIONS} ตัวเลือก")
+        cur.execute("DELETE FROM tv_options WHERE id = %s", (oid,))
+    return {"ok": True}
+
+
+@app.put("/api/admin/options/{oid}/photo", dependencies=[admin])
+async def upload_photo(oid: int, request: Request):
+    """Raw image body. The browser already shrinks it to ≤800px JPEG before sending."""
+    mime = request.headers.get("content-type", "").split(";")[0]
+    if mime not in PHOTO_TYPES:
+        raise err(415, "รองรับเฉพาะ JPEG, PNG, WebP")
+    data = await request.body()
+    if not data or len(data) > MAX_PHOTO:
+        raise err(413, "รูปใหญ่เกิน 3 MB")
+    with pool.connection() as c:
+        n = c.execute(
+            "UPDATE tv_options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
+            (data, mime, oid),
+        ).rowcount
+    if n == 0:
+        raise err(404, "ไม่มีตัวเลือกนี้")
+    return {"ok": True}
+
+
+# ---------- static ----------
+
+app.mount("/images", StaticFiles(directory=ROOT / "images"), name="images")
+
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT / "app" / "static" / "index.html")

@@ -1,0 +1,106 @@
+# ศึกโหวตทริป (trip-vote)
+
+เว็บโหวตเลือกทริปในกลุ่มเพื่อน ทุกคนสุ่มได้ตัวละคร (บทบาท) ที่มีน้ำหนักเสียงไม่เท่ากัน
+คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน ใครได้บทบาทอะไรและโหวตอะไร ถูกซ่อนไว้จนทุกคนโหวตครบ
+ออกแบบให้เล่นบนมือถือเป็นหลัก
+
+- พฤติกรรมทั้งหมด: [spec/workflow.md](spec/workflow.md)
+- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ `index.html` ที่ root (draft เดิม ไม่ได้ใช้รันจริง)
+
+## Stack
+
+- **Backend:** FastAPI + psycopg 3 (connection pool) ใน [app/main.py](app/main.py)
+- **DB:** PostgreSQL (ใช้ Supabase) สร้างตารางเองตอนแอปเริ่ม จาก [app/schema.sql](app/schema.sql)
+- **หน้าเว็บ:** HTML/JS ไฟล์เดียวใน [app/static/index.html](app/static/index.html) ไม่ต้อง build ดึงสถานะจาก `/api/state` ทุก 3 วินาที
+- **Package:** [uv](https://docs.astral.sh/uv/) และ Python 3.12
+- **Deploy:** Render ผ่าน [render.yaml](render.yaml)
+
+## รันในเครื่อง
+
+```bash
+cp .env.example .env      # แล้วใส่ค่าจริง
+uv sync
+uv run --env-file .env uvicorn app.main:app --reload --port 8000
+```
+
+- หน้าผู้เล่น: http://localhost:8000
+- แท็บแอดมิน: http://localhost:8000/#admin (ใส่ `ADMIN_KEY`)
+- ทดสอบหลายผู้เล่นพร้อมกัน: เปิด incognito หรือเบราว์เซอร์อื่น เพราะ 1 cookie = ผู้เล่น 1 คน
+
+## Environment variables
+
+| ตัวแปร | ค่า |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | ค่าเชื่อมต่อ Postgres (Supabase pooler แบบ session mode ใช้ port 5432) |
+| `DATABASE_URL` | ใช้แทน `DB_*` ได้ ถ้าตั้งไว้จะใช้ค่านี้ก่อน |
+| `DB_SSLMODE` | ค่าเริ่มต้น `require` |
+| `DB_SCHEMA` | schema ที่เก็บตาราง ค่าเริ่มต้น `tripvote` |
+| `DB_POOL_MAX` | จำนวน connection สูงสุด ค่าเริ่มต้น 5 |
+| `ADMIN_KEY` | รหัสเข้าแท็บแอดมิน ถ้าไม่ตั้ง จะเข้าแท็บแอดมินไม่ได้ |
+
+`.env` อยู่ใน `.gitignore` แล้ว ห้าม commit
+
+## ฐานข้อมูล
+
+DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น จึงแยกไว้สองชั้น: ตารางทั้งหมดอยู่ใน schema `tripvote` และชื่อขึ้นต้นด้วย `tv_`
+
+| ตาราง | เก็บอะไร |
+|---|---|
+| `tv_roles` | ตัวละคร 15 ตัว: ชื่อชาย/หญิง หน้าที่ จำนวนช่อง เปิด/ปิด |
+| `tv_room` | ตั้งค่าห้อง: จำนวนผู้เล่น และช่วงคะแนนสุ่ม ±N |
+| `tv_daily_scores` | คะแนนของแต่ละบทบาทในแต่ละวัน (เวลาไทย) |
+| `tv_players` | ผู้เล่น: ชื่อ เพศ บทบาท PIN และ token สำหรับ cookie |
+| `tv_polls` | เรื่องที่โหวต: draft → open → closed เปิดได้ทีละเรื่อง |
+| `tv_options` | choice ของแต่ละเรื่อง พร้อมรูปที่อัปโหลด (เก็บเป็น `bytea`) |
+| `tv_votes` | โหวต เก็บสำเนาชื่อ บทบาท และคะแนน ณ ตอนโหวต ผลเก่าจึงไม่เปลี่ยน |
+
+- `roles.json` ใช้ seed ตัวละครครั้งแรกเท่านั้น ถ้าแถวมีอยู่แล้วจะไม่เขียนทับ แก้ตัวละครหลังจากนั้นให้แก้ในแท็บแอดมิน
+- ฟิลด์ `score` ใน `roles.json` ไม่ได้ใช้โหวตแล้ว คะแนนจริงมาจาก `tv_daily_scores`
+- migration อยู่ใน `schema.sql` และรันได้ซ้ำโดยไม่พัง ต้องการเพิ่มคอลัมน์ ให้ใช้ `ADD COLUMN IF NOT EXISTS`
+
+## กติกาที่โค้ดบังคับไว้
+
+- **ซ่อนข้อมูลจริง:** `/api/state` ไม่ส่งบทบาทหรือโหวตของคนอื่นจนกว่าเรื่องจะปิด และไม่ส่ง PIN ไปเลย
+- **กันชนกัน:** การสุ่มบทบาท การโหวต และการเปลี่ยนสถานะเรื่อง ล็อกแถว `tv_room` (`SELECT … FOR UPDATE`)
+  ทำให้สองคนไม่ได้ช่องสุดท้ายซ้ำกัน และมีโหวตคนสุดท้ายแค่คนเดียวที่ปิดเรื่อง
+- **ปิดเรื่องอัตโนมัติ:** ทุกคนในห้องโหวตครบ (อย่างน้อย 2 คน) ระบบปิดเรื่องและสรุปผลทันที
+  แอดมินกด "ปิดโหวตตอนนี้" ได้ถ้ามีคนไม่ยอมโหวต
+- **คะแนนรายวัน:** สุ่มใหม่ตอนเปิดเว็บครั้งแรกของวัน ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเมื่อวานต่อ
+- **PIN:** ผิด 5 ครั้งติด ชื่อนั้นล็อก 5 นาที
+
+## ทดสอบ
+
+ยังไม่มีชุดทดสอบใน repo ที่ผ่านมาทดสอบแบบ end-to-end กับ Supabase จริง โดยตั้ง `DB_SCHEMA=tripvote_test`
+จะได้ไม่แตะข้อมูลใน `tripvote` เสร็จแล้วลบทั้ง schema ทิ้ง
+
+```bash
+DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
+# ยิง API ทดสอบที่ :8765 แล้วลบ schema ทิ้ง:
+#   DROP SCHEMA tripvote_test CASCADE;
+```
+
+อย่าทดสอบใน schema `tripvote` เพราะเป็นข้อมูลที่ใช้งานจริง
+
+## Deploy ขึ้น Render
+
+1. push repo ขึ้น GitHub
+2. ใน Render เลือก **New → Blueprint** แล้วชี้มาที่ repo นี้ Render จะอ่าน `render.yaml`
+3. ใส่ค่า `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `ADMIN_KEY` ตอนสร้าง (`DB_PORT` และ `DB_NAME` ตั้งไว้ในไฟล์แล้ว)
+
+- build: `pip install uv && uv sync --frozen`
+- start: `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+
+แพ็กเกจ Render แบบฟรีจะหลับเมื่อไม่มีคนใช้ คนแรกที่เปิดเว็บหลังจากนั้นต้องรอให้ server ตื่นสักพัก
+
+## โครงสร้างไฟล์
+
+```
+app/
+  main.py          API ทั้งหมด
+  schema.sql       ตารางและ migration (idempotent)
+  static/index.html  หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
+images/            รูปตัวละคร {id}_m / {id}_f เป็น .webp (ใช้จริง) และ .png (ต้นฉบับ)
+roles.json         seed ตัวละคร 15 ตัว
+spec/workflow.md   spec พฤติกรรม
+render.yaml        Render blueprint
+```

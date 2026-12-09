@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ศึกโหวตทริปเพื่อน</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mali:wght@500;700&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: sticker-book. Thick ink outlines, hard offset shadows, cream paper, one sun-yellow primary. Three tabs: admin, play, result. */
+:root{
+  --paper:#FBF6EA; --ink:#3B2A22; --card:#FFFFFF; --soft:#F3EAD3; --muted:#7A6659;
+  --sun:#FFC93C; --mint:#6FD3B5; --tomato:#F2604F; --pink:#FF9DB8;
+  --display:'Mali','Noto Sans Thai Looped',system-ui,sans-serif;
+  --body:'Noto Sans Thai Looped','Sarabun',system-ui,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);background-image:radial-gradient(rgba(59,42,34,.07) 1.5px,transparent 1.5px);background-size:22px 22px;color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);margin:0;line-height:1.2;text-wrap:balance}
+p{margin:0}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{max-width:980px;margin:0 auto;padding:18px 16px 0}
+.brand{display:flex;align-items:center;gap:14px}
+.brand img{width:64px;height:68px;object-fit:contain;flex:none}
+.brand h1{font-size:30px}
+.brand p{color:var(--muted);font-size:14px}
+.tabs{display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap}
+.tab{flex:1 1 0;min-width:96px;font:700 15px var(--display);padding:10px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s}
+.tab[aria-selected="true"]{background:var(--sun)}
+.tab:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.tab:focus-visible,.btn:focus-visible,.opt:focus-visible,.seg label:focus-within,.in:focus-visible,.num:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.demo{font-size:13px;color:var(--muted);background:var(--soft);border:2px dashed var(--muted);border-radius:12px;padding:6px 12px}
+main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
+.view[hidden]{display:none}
+</style>
+<header class="top">
+  <div class="brand">
+    <img src="images/mystery.webp" alt="">
+    <div>
+      <h1>ศึกโหวตทริป</h1>
+      <p>ทุกคนรู้ว่าคะแนนไม่เท่ากัน แต่ใครได้บทบาทอะไร เฉลยตอนเปิดผล</p>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="หน้าจอ">
+    <button class="tab" role="tab" id="t-play" data-tab="play" aria-selected="true">โหวต</button>
+    <button class="tab" role="tab" id="t-rule" data-tab="rule" aria-selected="false">กติกา</button>
+    <button class="tab" role="tab" id="t-admin" data-tab="admin" aria-selected="false">แอดมิน</button>
+  </nav>
+  <p class="demo" id="status" role="status" hidden></p>
+</header>
+
+<style>
+.card{background:var(--card);border:3px solid var(--ink);border-radius:22px;box-shadow:0 5px 0 var(--ink);padding:16px;margin-top:16px}
+.card h2{font-size:22px;margin-bottom:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:start}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+.btn{font:700 16px var(--display);padding:10px 16px;border:3px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn.primary{background:var(--sun)}
+.btn.ghost{background:transparent;box-shadow:none;border-style:dashed}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.note{font-size:14px;color:var(--muted);margin-top:8px}
+.note.warn{color:var(--tomato);font-weight:600}
+.in,.num{font:inherit;color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:10px;padding:6px 10px;min-width:0;width:100%}
+.num{width:76px;text-align:center}
+.fld{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600;background:var(--soft)}
+.chip.ok{background:var(--mint)}
+.chip.pos{background:var(--mint)}
+.chip.neg{background:var(--tomato);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.stats div{background:var(--soft);border:2px solid var(--ink);border-radius:14px;padding:8px;text-align:center}
+.stats b{display:block;font:700 24px var(--display);font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--muted)}
+.rrow{display:grid;grid-template-columns:auto minmax(0,1.4fr) auto;gap:8px 14px;align-items:center;padding:12px 0;border-top:2px dashed var(--soft)}
+.rrow:first-of-type{border-top:0}
+.pair{display:flex}
+.pair img{width:54px;height:72px;object-fit:contain}
+.rname{display:grid;gap:6px}
+.rname .in{padding:4px 10px}
+.rnum{display:flex;gap:10px}
+.rnum label{display:grid;gap:2px;font-size:13px;font-weight:600;color:var(--muted);justify-items:center}
+.rrow .duty{grid-column:1/-1;font-size:13px;color:var(--muted)}
+@media(max-width:560px){.rrow{grid-template-columns:auto 1fr}.rnum{grid-column:1/-1}}
+.orow{display:flex;gap:8px;margin-bottom:8px}
+.sw{display:grid!important;grid-template-columns:auto auto;gap:2px 6px!important;align-items:center;justify-items:start!important;color:var(--ink)!important}
+.sw input{width:20px;height:20px;accent-color:var(--mint)}
+.sw small{grid-column:1/-1;font-size:11px;font-weight:400;color:var(--muted)}
+.rrow.off .pair,.rrow.off .rname,.rrow.off .duty{opacity:.4}
+.rrow.off .pair img{filter:grayscale(1)}
+.plist{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+<main>
+<section class="view" id="v-admin" hidden aria-labelledby="t-admin"></section>
+
+<style>
+#v-play{max-width:520px;margin:0 auto}
+.stage{display:grid;perspective:1200px;margin-top:16px}
+.flip{display:grid;cursor:pointer;transform-style:preserve-3d;transition:transform .7s cubic-bezier(.3,1.3,.5,1)}
+.flip.on{transform:rotateY(180deg);cursor:default}
+.face{grid-area:1/1;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:3px solid var(--ink);border-radius:26px;box-shadow:0 6px 0 var(--ink);padding:18px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.face.back{background:#2E2140;color:#fff;justify-content:center;min-height:380px}
+.face.back img{width:180px;height:196px;object-fit:contain}
+.face.back b{font:700 20px var(--display)}
+.face.back span{font-size:14px;opacity:.75}
+.face.front{background:var(--card);transform:rotateY(180deg)}
+.face.front img{width:170px;height:230px;object-fit:contain}
+.face.front h2{font-size:28px}
+.face.front .duty{font-size:15px;color:var(--ink)}
+.secret{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--ink);border-radius:999px;padding:4px 14px;font-weight:700;background:var(--sun)}
+.secret i{font-style:normal;letter-spacing:.2em;filter:blur(3px)}
+.seg{display:flex;gap:10px;margin:8px 0 14px}
+.seg label{flex:1;display:grid;justify-items:center;gap:4px;border:3px solid var(--ink);border-radius:18px;padding:8px;cursor:pointer;font:700 16px var(--display);background:var(--paper)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--sun);box-shadow:0 4px 0 var(--ink)}
+.seg img{width:64px;height:84px;object-fit:contain}
+.opts{display:grid;gap:10px;margin-top:10px}
+.opt{display:grid;gap:8px;font:700 18px var(--display);padding:8px 8px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--paper);color:var(--ink);cursor:pointer;text-align:left}
+.opt[aria-pressed="true"]{background:var(--pink);box-shadow:0 4px 0 var(--ink)}
+.opt .pic{display:block;aspect-ratio:16/9;border:2px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--soft)}
+.pic svg,.pic img,.thumb svg,.thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.opt .cap{display:flex;justify-content:space-between;align-items:center;padding:0 6px}
+.thumb{width:64px;height:36px;flex:none;border:2px solid var(--ink);border-radius:8px;overflow:hidden;background:var(--soft)}
+.up{position:relative;padding:6px 12px;font-size:14px;white-space:nowrap}
+.up input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.up:focus-within{outline:3px solid var(--pink);outline-offset:2px}
+.winpic{width:min(100%,360px);aspect-ratio:16/9;margin:0 auto 12px;border:3px solid var(--ink);border-radius:16px;overflow:hidden;background:var(--card)}
+.opt .tick{width:24px;height:24px;border:3px solid var(--ink);border-radius:50%;background:var(--card);flex:none}
+.opt[aria-pressed="true"] .tick{background:var(--ink);box-shadow:inset 0 0 0 4px var(--pink)}
+.prog{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.who{display:inline-flex;gap:6px;align-items:center;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600;background:var(--paper)}
+.who.done{background:var(--mint)}
+.rt{display:grid;gap:8px;margin-top:10px}
+.rt .r{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;border:2px solid var(--ink);border-radius:14px;padding:6px 10px;background:var(--paper)}
+.rt .r.mine{background:var(--sun)}
+.rt img{width:34px;height:46px;object-fit:contain}
+.rt .nm{font-weight:700;font-size:15px;overflow-wrap:anywhere}
+.rt small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.rt .r.mine small{color:var(--ink)}
+.hero{background:var(--sun);text-align:center;padding:20px 16px}
+.hero h2{font-size:30px;line-height:1.3;margin:0}
+.hero .sub{font-size:14px;margin-top:8px}
+.crowd{display:grid;justify-items:center;gap:8px;margin-top:18px;padding:0 2px}
+.crow{display:flex;align-items:flex-end;gap:2px}
+.crowd .c{min-width:0;display:grid;justify-items:center;gap:2px}
+.crowd img{width:100%;height:auto;display:block}
+.crowd b{font:700 13px var(--display);font-variant-numeric:tabular-nums}
+.crowd b.n{color:var(--tomato)}
+.rules{margin:8px 0 0;padding-left:0;list-style:none;display:grid;gap:10px;counter-reset:r}
+.rules li{counter-increment:r;display:grid;grid-template-columns:30px 1fr;gap:10px;align-items:start}
+.rules li::before{content:counter(r);display:grid;place-items:center;width:30px;height:30px;border:2px solid var(--ink);border-radius:50%;background:var(--sun);font:700 15px var(--display)}
+.irow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;border-top:2px dashed var(--soft)}
+.irow:first-child{border-top:0}
+.irow .pp{display:flex}
+.irow .pp img{width:34px;height:46px;object-fit:contain}
+.irow .pp img+img{margin-left:-8px}
+.irow .nm{font-weight:700;font-size:15px;overflow-wrap:anywhere}
+.irow small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.msg{border:3px solid var(--ink);border-radius:18px;padding:12px 14px;background:var(--soft);font-weight:600;margin-top:16px}
+.msg.bad{background:#FFD9D3}
+</style>
+<section class="view" id="v-play" aria-labelledby="t-play"></section>
+
+<style>
+#v-rule{max-width:720px;margin:0 auto}
+.board{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:96px 1fr 84px;align-items:center;gap:10px}
+.bar .nm{font:700 18px var(--display)}
+.track{height:30px;border:3px solid var(--ink);border-radius:999px;background:var(--paper);overflow:hidden}
+.fill{height:100%;width:0;background:var(--mint);border-right:3px solid var(--ink);transition:width .6s cubic-bezier(.3,1.2,.5,1)}
+.fill.neg{background:var(--tomato)}
+.bar.lead .fill{background:var(--sun)}
+.bar .val{font:700 18px var(--display);text-align:right;font-variant-numeric:tabular-nums}
+.bar .val small{display:block;font:400 12px var(--body);color:var(--muted)}
+.rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-top:16px}
+.pc{border:3px solid var(--ink);border-radius:20px;background:var(--card);box-shadow:0 5px 0 var(--ink);padding:10px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0}
+.pc.hide{background:#2E2140;color:#fff}
+.pc img{width:100px;height:130px;object-fit:contain}
+.pc b{font:700 18px var(--display);overflow-wrap:anywhere}
+.pc .rn{font-size:14px;font-weight:600}
+.pc .vt{font-size:13px;color:var(--muted)}
+.pc.hide .vt{color:#CFC3E4}
+.pc.pop{animation:pop .55s cubic-bezier(.3,1.5,.5,1)}
+@keyframes pop{0%{transform:scale(.7) rotate(-6deg)}100%{transform:scale(1) rotate(0)}}
+.win{position:relative;overflow:hidden;text-align:center;background:var(--sun)}
+.win h2{font-size:30px}
+.win .why{margin-top:6px;font-weight:600}
+.conf{position:absolute;top:-14px;width:10px;height:14px;border:2px solid var(--ink);border-radius:3px;animation:fall 2.6s linear forwards}
+@keyframes fall{to{transform:translateY(340px) rotate(540deg);opacity:0}}
+.copybox{width:100%;min-height:150px;font:inherit;font-size:14px;border:2px solid var(--ink);border-radius:12px;padding:10px;background:var(--paper);color:var(--ink);margin-top:10px}
+@media(max-width:560px){.bar{grid-template-columns:72px 1fr 64px}}
+</style>
+<section class="view" id="v-rule" hidden aria-labelledby="t-rule"></section>
+</main>
+<style>
+.rg{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+@media(max-width:560px){
+  .rg{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .pc img{width:76px;height:100px}
+  .pc b{font-size:16px}
+  .card{padding:14px;border-radius:18px}
+  .brand img{width:48px;height:52px}.brand h1{font-size:24px}.brand p{font-size:13px}
+  .tab{min-width:0;padding:10px 6px;font-size:14px}
+  .hero h2,.win h2{font-size:24px}
+  .face.front img{width:150px;height:200px}
+  .orow{flex-wrap:wrap}.orow .in{flex:1 1 140px}
+}
+button,.opt,.flip,.seg label,.tab{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button.who[data-login]{font-size:16px;padding:8px 16px;min-height:44px}
+.irow.mine{background:var(--sun);border-radius:12px;padding:6px 8px;border-top-color:transparent}
+.hist{border-top:2px dashed var(--soft);padding:10px 0}.hist:first-of-type{border-top:0}
+.hist summary{cursor:pointer;font-size:16px;padding:6px 0;list-style-position:inside}
+.win{position:relative;overflow:hidden}
+.crow.eq{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px 4px;width:100%;align-items:end}
+.crow.eq img{width:100%;aspect-ratio:1/1;object-fit:contain}
+.in.pin{width:120px;text-align:center;letter-spacing:.3em;font-size:20px}
+.chip .x{border:0;background:transparent;font:700 16px var(--display);color:var(--tomato);cursor:pointer;padding:6px 4px 6px 10px;margin:-6px -6px -6px 0}
+.demo[hidden]{display:none}
+.demo.bad{background:#FFD9D3;border-color:var(--tomato);color:var(--ink)}
+</style>
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)};
+var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+var rnd=function(n){return Math.floor(Math.random()*n)};
+var img=function(id,g){return 'images/'+id+'_'+g+'.webp'};
+var sgn=function(n){return (n>0?'+':'')+n};
+function thDate(iso){try{return new Date(iso+'T00:00:00+07:00').toLocaleDateString('th-TH',{day:'numeric',month:'short',timeZone:'Asia/Bangkok'})}catch(e){return iso}}
+var POLL_MS=3000;
+
+/* S = last server state, L = local UI state */
+var S=null,L={tab:'play',histOpen:{},pending:null,confirming:false,
+  key:localStorage.getItem('tv_admin')||'',lastShown:-1,confettiDone:false,raw:'',dirty:false,busy:false};
+
+/* ---------- server ---------- */
+/* the status bar only appears for something worth saying: errors, uploads */
+function setStatus(t,bad){var s=$('#status');s.hidden=!t;s.textContent=t||'';s.className='demo'+(bad?' bad':'')}
+function api(method,path,body,raw){
+  var h={};if(L.key)h['X-Admin-Key']=L.key;
+  var opt={method:method,headers:h,credentials:'same-origin'};
+  if(raw){h['Content-Type']=raw.type;opt.body=raw}
+  else if(body!==undefined){h['Content-Type']='application/json';opt.body=JSON.stringify(body)}
+  return fetch(path,opt).then(function(r){
+    return r.json().catch(function(){return {}}).then(function(j){
+      if(!r.ok){var m=typeof j.detail==='string'?j.detail:'เกิดข้อผิดพลาด ('+r.status+')';throw new Error(m)}
+      return j;
+    });
+  });
+}
+function act(method,path,body,raw){
+  return api(method,path,body,raw).then(function(j){return poll(true).then(function(){return j})})
+    .catch(function(e){setStatus(e.message,true);L.errUntil=Date.now()+4000;poll(true);throw e});
+}
+function poll(force){
+  return api('GET','/api/state').then(function(j){
+    var raw=JSON.stringify(j);
+    if(!(L.errUntil>Date.now()))setStatus('');
+    if(raw===L.raw&&!force)return;
+    L.raw=raw;S=j;
+    var hid=S.history.length?S.history[0].id:null;
+    if(L.latestId===undefined)L.latestId=hid;                       /* what was already closed when the page opened */
+    else if(hid!==L.latestId){L.latestId=hid;L.celebrate=hid}  /* a poll just closed */
+    if(editing()){L.dirty=true;return}
+    render();
+  }).catch(function(e){setStatus('ต่อเซิร์ฟเวอร์ไม่ได้: '+e.message,true)});
+}
+/* don't wipe a field the user is typing in */
+function editing(){var a=document.activeElement;return a&&a.closest&&a.closest('main')&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&a.type!=='radio'&&a.type!=='checkbox'&&a.type!=='file'}
+document.addEventListener('focusout',function(){setTimeout(function(){if(L.dirty&&!editing()){L.dirty=false;render()}},0)});
+
+/* ---------- derived ---------- */
+var R=function(id){return S.roles.filter(function(r){return r.id===id})[0]};
+/* p has name, gender, role_id */
+function roleName(p){var r=R(p.role_id);return (p.gender==='f'?r.name_f:r.name_m).replace('(ชื่อ)',p.name)}
+function pairName(r){return r.name_m===r.name_f?r.name_m:r.name_m+' / '+r.name_f}
+function hasVoted(P,id){return !!P&&P.voted.indexOf(id)>=0}
+function votedCount(){var P=S.current;return P?S.players.filter(function(p){return hasVoted(P,p.id)}).length:0}
+function totalSlots(){return S.roles.reduce(function(a,r){return a+(r.enabled?Math.max(0,r.count):0)},0)}
+function isAdmin(){return !!(S&&S.admin)}
+function optIdx(P,id){for(var i=0;i<P.options.length;i++)if(P.options[i].id===id)return i;return -1}
+function totals(P,list){
+  var t=P.options.map(function(o,i){return {i:i,id:o.id,name:o.name,total:0,voters:0}});
+  list.forEach(function(v){var k=optIdx(P,v.vote);if(k>=0){t[k].total+=v.weight;t[k].voters++}});
+  return t;
+}
+function pickWinner(t,seed){
+  var mx=Math.max.apply(null,t.map(function(x){return x.total}));
+  var c=t.filter(function(x){return x.total===mx});
+  if(c.length===1)return {w:c[0],why:'score'};
+  var mv=Math.max.apply(null,c.map(function(x){return x.voters}));
+  var c2=c.filter(function(x){return x.voters===mv});
+  if(c2.length===1)return {w:c2[0],why:'voters'};
+  return {w:c2[seed%c2.length],why:'random'};
+}
+
+/* ---------- tabs ---------- */
+function setTab(t){
+  L.tab=t;
+  ['play','rule','admin'].forEach(function(k){
+    $('#v-'+k).hidden=(k!==t);if(k!==t)$('#v-'+k).innerHTML='';
+    $('#t-'+k).setAttribute('aria-selected',k===t?'true':'false');
+  });
+  try{if(location.hash!=='#'+t)history.replaceState(null,'','#'+t)}catch(e){}
+  render();
+}
+function render(){
+  if(!S)return;
+  if(L.tab==='admin')renderAdmin();else if(L.tab==='play')renderPlay();else renderRule();
+}
+
+/* ---------- admin ---------- */
+var STATUS_TH={draft:'ร่าง ยังไม่เปิดโหวต',open:'กำลังโหวต',reveal:'เปิดผล',closed:'ปิดแล้ว'};
+function pollAdminHtml(){
+  var P=S.current;
+  var hist=S.history.length?'<p class="note">ปิดไปแล้ว '+S.history.length+' เรื่อง ดูผลได้ในแท็บโหวต</p>':'';
+  if(!P){
+    return '<section class="card"><h2>เรื่องที่จะโหวต</h2><p class="note" style="margin:0 0 8px">เปิดได้ทีละเรื่อง ตอนนี้ไม่มีเรื่องค้างอยู่</p>'
+      +'<label class="fld" for="pollTitle" style="display:grid;gap:6px">หัวข้อเรื่องใหม่<input class="in" id="pollTitle" maxlength="80" placeholder="เช่น ทริปปีใหม่ไปไหนดี"></label>'
+      +'<div class="row"><button class="btn primary" id="bNewPoll">สร้างเรื่องใหม่</button></div>'+hist+'</section>';
+  }
+  var votes=P.vote_count,editable=(P.status==='draft'||P.status==='open')&&!votes,n=S.players.length;
+  var opts=P.options.map(function(o,i){
+    var canDel=editable&&(P.status==='draft'||P.options.length>2);
+    return '<div class="orow" style="align-items:center"><span class="thumb">'+photoHtml(o)+'</span><input class="in" data-o="'+o.id+'" aria-label="ตัวเลือกที่ '+(i+1)+'" value="'+esc(o.name)+'" maxlength="40">'
+      +'<label class="btn up">รูป<input type="file" accept="image/*" data-up="'+o.id+'" aria-label="อัปโหลดรูปของตัวเลือกที่ '+(i+1)+'"></label>'
+      +'<button class="btn" data-del="'+o.id+'" aria-label="ลบตัวเลือก"'+(canDel?'':' disabled')+'>ลบ</button></div>';
+  }).join('')||'<p class="note">ยังไม่มีตัวเลือก</p>';
+  var h='<section class="card"><h2>เรื่องที่จะโหวต <span class="chip'+(P.status==='open'?' ok':'')+'" style="vertical-align:middle">'+STATUS_TH[P.status]+'</span></h2>'
+    +'<label class="fld" for="pollName" style="display:grid;gap:6px">หัวข้อ<input class="in" id="pollName" data-poll="'+P.id+'" maxlength="80" value="'+esc(P.title)+'"></label>'
+    +'<p class="fld" style="margin-top:12px">ตัวเลือก</p>'+opts
+    +'<div class="row"><button class="btn" id="bAdd"'+(editable&&P.options.length<6?'':' disabled')+'>เพิ่มตัวเลือก</button></div>'
+    +'<p class="note">'+(editable?'เพิ่มหรือลบได้จนกว่าจะมีคนโหวตคนแรก (2 ถึง 6 ตัวเลือก)':'มีคนโหวตแล้ว แก้ได้แค่ชื่อและรูป')+' กดปุ่ม "รูป" เพื่ออัปโหลดรูปจริงแทนภาพวาด</p>';
+  if(P.status==='draft'){
+    h+='<div class="row"><button class="btn primary" id="bOpenPoll"'+(P.options.length>=2&&P.options.length<=6?'':' disabled')+'>เปิดโหวต</button><button class="btn ghost" id="bDelPoll">ลบเรื่องนี้</button></div>'
+      +'<p class="note">ผู้เล่นยังไม่เห็นเรื่องนี้จนกว่าจะกดเปิดโหวต</p>';
+  }else{
+    var left=n-votedCount();
+    h+='<div class="stats" style="margin-top:12px"><div><b>'+votedCount()+'/'+n+'</b><span>โหวตแล้ว</span></div></div>'
+      +'<p class="note">ครบทุกคนแล้ว ระบบปิดโหวตและสรุปผลให้อัตโนมัติ'+(left>0?' (รออีก '+left+' คน)':'')+'</p>'
+      +'<div class="row"><button class="btn" id="bClosePoll"'+(P.vote_count?'':' disabled')+'>ปิดโหวตตอนนี้</button></div>'
+      +'<p class="note">ใช้เมื่อมีคนไม่โหวต ระบบจะสรุปผลจากโหวตที่มีอยู่</p>';
+  }
+  return h+hist+'</section>';
+}
+function renderAdmin(){
+  var v=$('#v-admin');
+  if(!isAdmin()){
+    v.innerHTML='<section class="card" style="max-width:480px;margin:16px auto 0"><h2>เข้าโหมดแอดมิน</h2>'
+      +'<label class="fld" for="aKey" style="display:grid;gap:6px">รหัสแอดมิน<input class="in" id="aKey" type="password" autocomplete="current-password"></label>'
+      +'<div class="row"><button class="btn primary" id="bKey">เข้าใช้</button></div><p class="note" id="keyErr" role="alert"></p></section>';
+    return;
+  }
+  var A=S.admin,held=function(id){return A.held.indexOf(id)>=0},P=S.current;
+  var roles=S.roles.map(function(r){
+    var h=held(r.id),off=!r.enabled;
+    return '<div class="rrow'+(off?' off':'')+'" data-r="'+esc(r.id)+'">'
+      +'<div class="pair"><img loading="lazy" decoding="async" src="'+img(r.id,'m')+'" alt=""><img loading="lazy" decoding="async" src="'+img(r.id,'f')+'" alt=""></div>'
+      +'<div class="rname"><input class="in" data-k="name_m" aria-label="ชื่อฝั่งชาย" value="'+esc(r.name_m)+'"><input class="in" data-k="name_f" aria-label="ชื่อฝั่งหญิง" value="'+esc(r.name_f)+'"></div>'
+      +'<div class="rnum"><label class="sw"><input type="checkbox" data-k="enabled"'+(off?'':' checked')+(h?' disabled':'')+' aria-label="เปิดใช้อาชีพนี้">เปิดใช้'+(h?'<small>มีคนได้แล้ว</small>':'')+'</label>'
+      +'<label>วันนี้<span class="chip '+(r.score<0?'neg':'pos')+'" style="margin-top:4px">'+sgn(r.score)+'</span></label>'
+      +'<label>จำนวน<input class="num" type="number" data-k="count" min="0" max="20" value="'+r.count+'"'+(off?' disabled':'')+'></label></div>'
+      +'<p class="duty">'+esc(r.duty)+'</p></div>';
+  }).join('');
+  var n=S.players.length,tot=totalSlots(),sn,snc='note';
+  if(tot<S.target){sn='บทบาทมี '+tot+' ช่อง น้อยกว่าผู้เล่น '+S.target+' คน ต้องเพิ่มจำนวนบทบาท';snc='note warn'}
+  else if(tot>S.target)sn='เหลือ '+(tot-S.target)+' ช่องที่ไม่มีใครได้ จะเฉลยเป็นการ์ดปริศนาตอนเปิดผล';
+  else sn='ช่องบทบาทพอดีกับผู้เล่น';
+  var busyPoll=P&&(P.status==='open'||P.status==='reveal');
+  var plist=n?S.players.map(function(p){
+    var me=S.me&&S.me.id===p.id,vd=P&&P.status==='open'&&hasVoted(P,p.id);
+    return '<span class="chip'+(vd?' ok':'')+'">'+esc(p.name)+(me?' (คุณ)':'')+(P&&P.status==='open'?' · '+(vd?'โหวตแล้ว':'ยังไม่โหวต'):'')
+      +(!(P&&P.status==='reveal')?'<button class="x" data-kick="'+esc(p.id)+'" data-name="'+esc(p.name)+'" aria-label="เอา '+esc(p.name)+' ออกจากห้อง">✕</button>':'')+'</span>';
+  }).join(''):'<p class="note">ยังไม่มีใครเข้าห้อง</p>';
+  v.innerHTML=
+   '<div class="grid2"><section class="card"><h2>ห้องและตัวละคร</h2>'
+   +'<div class="stats"><div><b>'+n+'/'+S.target+'</b><span>เข้าห้องแล้ว</span></div><div><b>'+tot+'</b><span>ช่องบทบาท</span></div><div><b>'+S.free_slots+'</b><span>ช่องว่าง</span></div></div>'
+   +'<label class="fld" for="target">จำนวนผู้เล่นทั้งหมด<input class="num" id="target" type="number" min="2" max="20" value="'+S.target+'"></label>'
+   +'<p class="'+snc+'">'+esc(sn)+'</p>'
+   +'<label class="fld" for="scoreRange" style="margin-top:12px">ช่วงคะแนนสุ่มรายวัน ±<input class="num" id="scoreRange" type="number" min="1" max="20" value="'+S.score_range+'"></label>'
+   +'<p class="note">ทุกเที่ยงคืนแต่ละบทบาทได้คะแนนสุ่ม −'+S.score_range+' ถึง +'+S.score_range+' ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเดิมต่ออีกวัน แก้ช่วงตอนไม่มีเรื่องค้าง คะแนนวันนี้สุ่มใหม่ทันที</p>'
+   +'<div class="row"><button class="btn ghost" id="bResetRoles"'+(busyPoll?' disabled':'')+'>รีเซ็ตบทบาท</button></div>'
+   +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะรีเซ็ตบทบาทได้':'รีเซ็ตแล้วทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่ ผลโหวตเรื่องเก่ายังเก็บไว้')+'</p>'
+   +'<p class="note">ลิงก์ให้เพื่อน: <b>'+esc(location.origin+'/')+'</b> · <button class="btn ghost" id="bLogout" style="padding:2px 10px;font-size:13px">ออกจากโหมดแอดมิน</button></p></section>'
+   +pollAdminHtml()+'</div>'
+   +'<section class="card"><h2>ผู้เล่นในห้อง</h2><div class="plist">'+plist+'</div></section>'
+   +'<section class="card"><h2>ตัวละคร</h2><p class="note" style="margin:-4px 0 4px">คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน (ตั้งช่วงได้ที่การ์ดห้อง) ใครโหวตตัวเลือกไหน คะแนนบทบาทวันนั้นจะบวกเข้าตัวเลือกนั้น อาชีพที่ปิดจะไม่ถูกสุ่มและไม่โชว์ให้ผู้เล่นเห็น แก้แล้วบันทึกทันทีเมื่อออกจากช่อง</p>'
+   +roles+'</section>';
+}
+function tryKey(k){
+  L.key=k;
+  return api('GET','/api/admin/check').then(function(){localStorage.setItem('tv_admin',k);return poll(true)})
+    .catch(function(e){L.key='';var er=$('#keyErr');if(er){er.textContent=e.message;er.className='note warn'}});
+}
+function pid(){return S.current&&S.current.id}
+$('#v-admin').addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.id==='bKey'){tryKey($('#aKey').value);return}
+  if(b.id==='bLogout'){localStorage.removeItem('tv_admin');L.key='';setTab('play');poll(true);return}
+  if(b.id==='bResetRoles'){if(confirm('รีเซ็ตบทบาท? ทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่'))act('POST','/api/admin/roles/reset');return}
+  if(b.id==='bNewPoll'){var t=$('#pollTitle').value.trim();if(!t){setStatus('ใส่หัวข้อก่อน',true);L.errUntil=Date.now()+3000;return}
+    act('POST','/api/admin/polls',{title:t}).then(function(j){
+      return act('POST','/api/admin/polls/'+j.id+'/options',{name:'ตัวเลือก 1'}).then(function(){return act('POST','/api/admin/polls/'+j.id+'/options',{name:'ตัวเลือก 2'})});
+    });return}
+  if(b.id==='bOpenPoll'){act('POST','/api/admin/polls/'+pid()+'/open');return}
+  if(b.id==='bDelPoll'){if(confirm('ลบเรื่องนี้?'))act('DELETE','/api/admin/polls/'+pid());return}
+  if(b.id==='bClosePoll'){if(confirm('ปิดโหวตตอนนี้? คนที่ยังไม่โหวตจะไม่ถูกนับ'))act('POST','/api/admin/polls/'+pid()+'/close');return}
+  if(b.id==='bAdd'){act('POST','/api/admin/polls/'+pid()+'/options',{name:'ตัวเลือก '+(S.current.options.length+1)});return}
+  if(b.dataset.del){act('DELETE','/api/admin/options/'+b.dataset.del);return}
+  if(b.dataset.kick){if(confirm('เอา '+b.dataset.name+' ออกจากห้อง? บทบาทของเขาจะกลับไปให้สุ่มใหม่'))act('DELETE','/api/admin/players/'+b.dataset.kick);return}
+});
+$('#v-admin').addEventListener('keydown',function(e){
+  if(e.key!=='Enter')return;
+  if(e.target.id==='aKey')tryKey(e.target.value);
+  if(e.target.id==='pollTitle')$('#bNewPoll').click();
+});
+$('#v-admin').addEventListener('change',function(e){
+  var t=e.target;
+  if(t.id==='target'){act('PUT','/api/admin/room',{target:Math.max(2,Math.min(20,parseInt(t.value,10)||11))});return}
+  if(t.id==='scoreRange'){var sr=parseInt(t.value,10);
+    if(!(sr>=1&&sr<=20)){render();return}
+    var busy=S.current&&S.current.status==='open';
+    if(!confirm(busy?'บันทึกช่วง ±'+sr+'? มีเรื่องเปิดโหวตอยู่ จะใช้ตอนสุ่มรอบถัดไป':'สุ่มคะแนนวันนี้ใหม่ด้วยช่วง ±'+sr+'?')){render();return}
+    act('PUT','/api/admin/room',{score_range:sr});return}
+  if(t.id==='pollName'){var pt=t.value.trim();if(pt)act('PATCH','/api/admin/polls/'+t.dataset.poll,{title:pt});return}
+  if(t.dataset.o){var nm=t.value.trim();if(nm)act('PATCH','/api/admin/options/'+t.dataset.o,{name:nm});return}
+  if(t.dataset.up&&t.files&&t.files[0]){uploadPhoto(t.files[0],t.dataset.up);return}
+  var row=t.closest('.rrow');if(!row)return;
+  var k=t.dataset.k,body={};
+  if(k==='enabled')body.enabled=t.checked;
+  else if(k==='count'){var x=parseInt(t.value,10);if(isNaN(x))return;body[k]=x}
+  else{var s=t.value.trim();if(!s)return;body[k]=s}
+  act('PATCH','/api/admin/roles/'+encodeURIComponent(row.dataset.r),body);
+});
+function uploadPhoto(file,id){
+  setStatus('กำลังอัปโหลดรูป…');
+  var fr=new FileReader();
+  fr.onload=function(){var im=new Image();im.onload=function(){
+    var sc=Math.min(1,800/im.width),c=document.createElement('canvas');
+    c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    c.toBlob(function(blob){act('PUT','/api/admin/options/'+id+'/photo',undefined,blob)},'image/jpeg',.82);
+  };im.onerror=function(){setStatus('เปิดไฟล์รูปนี้ไม่ได้',true)};im.src=fr.result};
+  fr.readAsDataURL(file);
+}
+
+/* ---------- pictures ---------- */
+var INK='#3B2A22';
+function svgWrap(inner){return '<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="'+INK+'" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">'+inner+'</g></svg>'}
+function sceneSvg(name){
+  var n=String(name);
+  if(n.indexOf('ยูนนาน')>=0||n.indexOf('แชงกรี')>=0||n.indexOf('ลี่เจียง')>=0||n.indexOf('ต้าลี่')>=0){
+    return svgWrap('<rect width="320" height="180" fill="#BFE6F5" stroke="none"/><circle cx="262" cy="36" r="16" fill="#FFE08A"/>'
+      +'<path d="M150 124 L230 54 L310 124 Z" fill="#E8F1F8"/><path d="M230 54 L214 72 L228 68 L238 78 L246 66 L256 74 Z" fill="#CFE0EE" stroke-width="2"/>'
+      +'<path d="M40 128 L130 22 L220 128 Z" fill="#FFFFFF"/><path d="M130 22 L108 52 L128 46 L140 62 L152 46 L170 54 Z" fill="#CFE0EE" stroke-width="2"/>'
+      +'<path d="M0 180 L0 134 Q80 112 160 134 T320 128 L320 180 Z" fill="#8FCB7E"/>'
+      +'<rect x="152" y="140" width="34" height="28" fill="#F4E3C1"/><path d="M144 140 L194 140 L186 130 L152 130 Z" fill="#C9553F"/>'
+      +'<rect x="157" y="114" width="24" height="16" fill="#F4E3C1"/><path d="M150 114 L188 114 L181 105 L157 105 Z" fill="#C9553F"/>'
+      +'<rect x="161" y="92" width="16" height="13" fill="#F4E3C1"/><path d="M156 92 L182 92 L176 84 L162 84 Z" fill="#C9553F"/><path d="M169 84 L169 72"/>'
+      +'<path d="M22 150 q10 -10 20 0 q8 -8 18 0" fill="#fff"/>');
+  }
+  if(n.indexOf('ไต้หวัน')>=0||n.indexOf('ไทเป')>=0||n.indexOf('ไทวาน')>=0){
+    var tiers='';for(var k=0;k<8;k++){var y=136-k*13;tiers+='<rect x="'+(207-(k%2?0:2))+'" y="'+y+'" width="'+(26+(k%2?0:4))+'" height="14" fill="#5FC9B5"/>'}
+    return svgWrap('<rect width="320" height="180" fill="#FFD6B0" stroke="none"/><circle cx="64" cy="54" r="22" fill="#FFF0C2"/>'
+      +'<path d="M0 134 L70 92 L130 128 L200 84 L320 134 L320 180 L0 180 Z" fill="#A5D6A7"/>'
+      +tiers+'<rect x="213" y="22" width="14" height="14" fill="#3FA796"/><path d="M220 22 L220 6"/>'
+      +'<rect x="198" y="148" width="44" height="18" fill="#3FA796"/><rect x="0" y="164" width="320" height="16" fill="#7BC58A"/>'
+      +'<path d="M40 92 L40 104 M80 82 L80 94" fill="none"/><ellipse cx="40" cy="122" rx="14" ry="18" fill="#F2604F"/><rect x="34" y="102" width="12" height="5" fill="#FFC93C"/><path d="M40 140 L40 152" fill="none"/>'
+      +'<ellipse cx="82" cy="110" rx="11" ry="14" fill="#F2604F"/><rect x="77" y="94" width="10" height="5" fill="#FFC93C"/><path d="M82 124 L82 134" fill="none"/>');
+  }
+  if(n.indexOf('บาหลี')>=0||n.indexOf('ทะเล')>=0||n.indexOf('เกาะ')>=0){
+    return svgWrap('<rect width="320" height="180" fill="#FFE9A8" stroke="none"/><circle cx="76" cy="56" r="26" fill="#FF9F43"/>'
+      +'<rect x="0" y="116" width="320" height="64" fill="#5FC9E8"/><path d="M10 132 q10 -8 20 0 t20 0 t20 0 M170 140 q10 -8 20 0 t20 0 t20 0" fill="none" stroke-width="2.5"/>'
+      +'<rect x="0" y="152" width="320" height="28" fill="#F6D9A0"/>'
+      +'<path d="M100 152 L100 62 L108 62 L108 74 L116 74 L116 88 L124 88 L124 102 L134 102 L134 152 Z" fill="#B89B7A"/>'
+      +'<path d="M180 152 L180 62 L172 62 L172 74 L164 74 L164 88 L156 88 L156 102 L146 102 L146 152 Z" fill="#B89B7A"/>'
+      +'<path d="M256 164 Q266 112 248 72" fill="none" stroke-width="7"/><path d="M256 164 Q266 112 248 72" fill="none" stroke="#9B6B3F" stroke-width="3"/>'
+      +'<ellipse cx="228" cy="72" rx="24" ry="8" transform="rotate(-22 228 72)" fill="#6BBF6A"/><ellipse cx="270" cy="68" rx="24" ry="8" transform="rotate(22 270 68)" fill="#6BBF6A"/>'
+      +'<ellipse cx="236" cy="56" rx="20" ry="7" transform="rotate(-62 236 56)" fill="#7ED07C"/><ellipse cx="262" cy="56" rx="20" ry="7" transform="rotate(62 262 56)" fill="#7ED07C"/>');
+  }
+  return svgWrap('<rect width="320" height="180" fill="#D8EEF5" stroke="none"/><path d="M0 150 Q80 120 160 146 T320 140 L320 180 L0 180 Z" fill="#8FCB7E"/>'
+    +'<path d="M160 118 C130 84 138 44 160 44 C182 44 190 84 160 118 Z" fill="#F2604F"/><circle cx="160" cy="76" r="10" fill="#FFFFFF"/>');
+}
+function photoHtml(o){
+  if(!o)return '';
+  if(o.photo)return '<img src="'+esc(o.photo)+'" alt="">';
+  return sceneSvg(o.name);
+}
+
+/* ---------- player ---------- */
+function roleCard(me){
+  var r=R(me.role_id);
+  return '<div class="stage"><div class="flip'+(me.flipped?' on':'')+'" id="flip" role="button" tabindex="0" aria-label="แตะเพื่อเปิดบทบาท">'
+    +'<div class="face back"><img src="images/mystery.webp" alt=""><b>แตะเพื่อเปิดบทบาทของคุณ</b><span>เห็นคนเดียว ห้ามบอกใคร</span></div>'
+    +'<div class="face front"><img loading="lazy" decoding="async" src="'+img(r.id,me.gender)+'" alt=""><span class="chip">'+(me.gender==='f'?'ฝั่งหญิง':'ฝั่งชาย')+'</span>'
+    +'<h2>'+esc(roleName(me))+'</h2><p class="duty">'+esc(r.duty)+'</p>'
+    +'<span class="chip '+(r.score<0?'neg':'pos')+'" style="font-size:18px;padding:4px 16px">คะแนนโหวตวันนี้ '+sgn(r.score)+'</span>'
+    +'<p class="note" style="margin:0">คนอื่นยังไม่รู้ว่าคุณได้บทบาทอะไร จนกว่าจะเปิดผล ดูบทบาททั้งหมดได้ในแท็บกติกา</p></div></div></div>';
+}
+function introHtml(){
+  var sorted=S.roles.filter(function(r){return (r.count>0&&r.enabled)||(S.me&&S.me.role_id===r.id)}).sort(function(a,b){return b.score-a.score});
+  if(!sorted.length)return '<div class="msg">ยังไม่มีบทบาทที่เปิดใช้ ให้แอดมินตั้งค่าก่อน</div>';
+  /* every character drawn the same size; the number under each one is today's score */
+  var crowd='<div class="crow eq">'+sorted.map(function(r,i){
+    return '<div class="c"><img loading="lazy" decoding="async" src="'+img(r.id,i%2?'f':'m')+'" alt=""><b'+(r.score<0?' class="n"':'')+'>'+sgn(r.score)+'</b></div>';
+  }).join('')+'</div>';
+  var rows=sorted.map(function(r){
+    var mine=S.me&&S.me.role_id===r.id;
+    return '<div class="irow'+(mine?' mine':'')+'"><span class="pp"><img loading="lazy" decoding="async" src="'+img(r.id,'m')+'" alt=""><img loading="lazy" decoding="async" src="'+img(r.id,'f')+'" alt=""></span>'
+      +'<span class="nm">'+esc(pairName(r))+'<small>'+r.count+' คน'+(mine?' · บทบาทของคุณ':'')+' · '+esc(r.duty)+'</small></span>'
+      +'<span class="chip '+(r.score<0?'neg':'pos')+'">'+sgn(r.score)+'</span></div>';
+  }).join('');
+  return '<section class="card hero"><h2>ทุกคนเท่าเทียมกัน เพียงแต่บางคนเท่าเทียมกว่าคนอื่น</h2>'
+    +'<div class="crowd" aria-hidden="true">'+crowd+'</div>'
+    +'<p class="sub">ตัวเลขใต้รูปคือคะแนนของวันที่ '+esc(thDate(S.score_day))+' ยิ่งมาก เสียงยิ่งดัง</p>'
+    +'<div class="row" style="justify-content:center"><button class="btn" data-tab="play">เข้าใจแล้ว ไปโหวต</button></div></section>'
+    +'<section class="card"><h2>กติกา</h2><ol class="rules">'
+    +'<li><span>ใส่ชื่อเล่น เลือกสไตล์ชายหรือหญิง แล้วระบบสุ่มบทบาทให้ ไม่มีสิทธิ์เลือก</span></li>'
+    +'<li><span>คะแนนของแต่ละบทบาทสุ่มใหม่ทุกเที่ยงคืน ระหว่าง −'+S.score_range+' ถึง +'+S.score_range+' นั่นคือน้ำหนักเสียงของคุณวันนั้น ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเดิมต่อ บทบาทไม่เปลี่ยน</span></li>'
+    +'<li><span>แอดมินเปิดให้โหวตทีละเรื่อง แต่ละเรื่องโหวตได้ครั้งเดียว ส่งแล้วแก้ไม่ได้ บทบาทของคุณใช้ต่อทุกเรื่องจนกว่าแอดมินจะรีเซ็ต</span></li>'
+    +'<li><span>ใครได้บทบาทอะไร และใครโหวตอะไร ซ่อนไว้จนทุกคนโหวตครบ แล้วระบบเปิดผลให้เอง</span></li>'
+    +'<li><span>คะแนนบทบาทของทุกคนที่โหวตตัวเลือกไหน จะรวมเข้าตัวเลือกนั้น รวมสูงสุดชนะ เสมอให้ดูจำนวนคนโหวต เสมออีกให้สุ่ม</span></li>'
+    +'<li><span>บทบาทที่ได้ คือหน้าที่ของคุณตลอดทริปจริง</span></li></ol></section>'
+    +'<section class="card"><h2>บทบาทและคะแนนวันนี้</h2>'+rows+'</section>'
+    +'<div class="row" style="justify-content:center"><button class="btn primary" data-tab="play" style="width:100%">เข้าใจแล้ว ไปโหวต</button></div>';
+}
+function pollPlayHtml(me){
+  var P=S.current,r=R(me.role_id);
+  if(!P||P.status!=='open'){
+    /* nothing to vote on: the latest result takes the top slot */
+    var last=S.history[0];
+    if(!last)return '<div class="msg">ยังไม่มีเรื่องให้โหวต รอแอดมินเปิดเรื่องใหม่ หน้านี้อัปเดตเอง</div>';
+    return '<section class="card"><p class="note" style="margin:0">ผลโหวตล่าสุด · รอแอดมินเปิดเรื่องใหม่</p><h2>'+esc(last.title)+'</h2>'+resultHtml(last)+'</section>';
+  }
+  if(P.my_vote==null){
+    if(L.pending!=null&&optIdx(P,L.pending)<0){L.pending=null;L.confirming=false}
+    return '<section class="card"><h2>'+esc(P.title)+'</h2><p class="note" style="margin:0">โหวตได้ครั้งเดียว แก้ไม่ได้ พลังโหวตของคุณวันนี้คือ '+sgn(r.score)+'</p><div class="opts">'
+      +P.options.map(function(o){return '<button class="opt" data-pick="'+o.id+'" aria-pressed="'+(L.pending===o.id)+'"><span class="pic">'+photoHtml(o)+'</span><span class="cap"><span>'+esc(o.name)+'</span><span class="tick"></span></span></button>'}).join('')
+      +'</div><div class="row"><button class="btn primary" id="bSend"'+(L.pending==null||L.busy?' disabled':'')+'>'
+      +(L.confirming?'ยืนยันส่งจริง ย้อนกลับไม่ได้':'ส่งโหวต')+'</button>'
+      +(L.confirming?'<button class="btn ghost" id="bBack">เปลี่ยนใจ</button>':'')+'</div></section>';
+  }
+  var mine=P.options[optIdx(P,P.my_vote)],left=S.players.length-votedCount();
+  return '<section class="card"><h2>ส่งโหวตแล้ว</h2><p>เรื่อง "'+esc(P.title)+'" คุณโหวต <b>'+esc(mine?mine.name:'-')+'</b> รออีก '+left+' คน ครบแล้วระบบสรุปผลให้ทันที</p>'
+    +'<div class="prog">'+S.players.map(function(p){var d=hasVoted(P,p.id);return '<span class="who'+(d?' done':'')+'">'+esc(p.name)+(d?' ✓':'')+'</span>'}).join('')+'</div></section>';
+}
+function renderPlay(){
+  var v=$('#v-play'),me=S.me,h='';
+  if(!me){
+    if(S.players.length){
+      var lp=S.players.filter(function(p){return p.id===L.loginId})[0];
+      h+='<section class="card" id="loginCard"><h2>เคยเข้าแล้ว?</h2><p class="note" style="margin:0">แตะชื่อของคุณ แล้วใส่ PIN</p><div class="prog">'
+        +S.players.map(function(p){return '<button class="who'+(lp&&lp.id===p.id?' done':'')+'" data-login="'+esc(p.id)+'" style="cursor:pointer">'+esc(p.name)+'</button>'}).join('')+'</div>'
+        +(lp?'<div class="row" style="align-items:center"><span style="font-weight:600">PIN ของ '+esc(lp.name)+'</span>'+'<input class="in pin" id="lPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<button class="btn primary" id="bLogin">เข้าห้อง</button></div><p class="note" id="loginErr" role="alert"></p>':'')
+        +'</section>';
+    }
+    var full=!S.free_slots||S.players.length>=S.target;
+    if(!full){
+      h+='<section class="card"><h2>'+(S.players.length?'ยังไม่มีตัวละคร? สร้างใหม่':'สร้างตัวละคร')+'</h2><p class="note" style="margin:0 0 8px">ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง</p>'
+        +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นของคุณ<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ"></label>'
+        +'<p class="fld" style="margin-top:14px">เลือกเพศของตัวละคร</p>'
+        +'<div class="seg"><label><input type="radio" name="g" value="m" checked><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
+        +'<label><input type="radio" name="g" value="f"><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>'
+        +'<label class="fld" for="pPin" style="display:grid;gap:6px">ตั้ง PIN ตัวเลข 0–99 ไว้ใช้กลับเข้าห้อง'+'<input class="in pin" id="pPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<small class="note" style="margin:0;font-weight:400">จำไว้ให้ดี ถ้าลืมต้องให้แอดมินลบชื่อแล้วเข้าใหม่ (บทบาทจะถูกสุ่มใหม่)</small></label>'
+        +'<button class="btn primary" id="bJoin" style="width:100%;margin-top:14px">เข้าห้องและสุ่มบทบาท</button>'
+        +'<p class="note" id="joinErr" role="alert"></p>'
+        +'<p class="note">ตอนนี้มี '+S.players.length+' จาก '+S.target+' คน</p></section>';
+    }else{
+      h+='<div class="msg bad">ห้องเต็มแล้ว ไม่มีที่ว่างหรือบทบาทเหลือ ให้แอดมินเพิ่มจำนวนผู้เล่นหรือบทบาท</div>';
+    }
+    h+='<div class="row"><button class="btn ghost" data-tab="rule">ดูกติกาและตัวละคร</button></div>';
+    v.innerHTML=h;return;
+  }
+  /* spec order: 1 vote, 2 own character, 3 vote history. The full role table lives in the rules tab. */
+  h+=pollPlayHtml(me);
+  h+=roleCard(me);
+  h+='<div class="row" style="justify-content:center"><button class="btn ghost" id="bNotMe" style="font-size:14px;padding:4px 12px">ไม่ใช่ '+esc(me.name)+'? เปลี่ยนคน</button>'
+    +'<button class="btn ghost" data-tab="rule" style="font-size:14px;padding:4px 12px">ดูกติกาและบทบาททั้งหมด</button></div>';
+  h+=historyHtml();
+  v.innerHTML=h;
+  afterResult();
+}
+function readPin(sel){var v=($(sel)||{}).value||'';return /^[0-9]{1,2}$/.test(v)?parseInt(v,10):null}
+function doLogin(){
+  var pin=readPin('#lPin'),err=$('#loginErr');
+  if(pin==null){err.textContent='ใส่ PIN ตัวเลข 0–99';err.className='note warn';return}
+  if(L.busy)return;L.busy=true;
+  api('POST','/api/login',{player_id:L.loginId,pin:pin}).then(function(){L.loginId=null;$('#lPin').blur();return poll(true)})
+    .catch(function(e){err.textContent=e.message;err.className='note warn';$('#lPin').value='';$('#lPin').focus()})
+    .then(function(){L.busy=false});
+}
+function doJoin(){
+  var name=$('#pName').value.trim(),err=$('#joinErr');
+  var g=($('input[name="g"]:checked')||{}).value||'m';
+  if(!name){err.textContent='ใส่ชื่อเล่นก่อนนะ';err.className='note warn';return}
+  var pin=readPin('#pPin');
+  if(pin==null){err.textContent='ตั้ง PIN เป็นตัวเลข 0–99';err.className='note warn';return}
+  if(L.busy)return;L.busy=true;
+  api('POST','/api/join',{name:name,gender:g,pin:pin}).then(function(){L.pending=null;L.confirming=false;$('#pName').blur();return poll(true)})
+    .catch(function(e){err.textContent=e.message;err.className='note warn'})
+    .then(function(){L.busy=false});
+}
+function playClick(e){
+  var el=e.target;
+  var flip=el.closest('#flip');
+  if(flip){if(S.me&&!S.me.flipped){flip.classList.add('on');S.me.flipped=true;api('POST','/api/flip').catch(function(){});setTimeout(function(){if(L.tab==='play')renderPlay()},750)}return}
+  var pk=el.closest('[data-pick]');
+  if(pk){L.pending=+pk.dataset.pick;L.confirming=false;renderPlay();return}
+  var lg=el.closest('[data-login]');
+  if(lg){L.loginId=lg.dataset.login;renderPlay();var lpi=$('#lPin');if(lpi)lpi.focus();return}
+  if(el.closest('#bLogin')){doLogin();return}
+  if(el.closest('#bNotMe')){act('POST','/api/logout').then(function(){L.pending=null;L.confirming=false});return}
+  if(el.closest('#bBack')){L.confirming=false;renderPlay();return}
+  if(el.closest('#bSend')){
+    if(!S.me||L.pending==null||L.busy)return;
+    if(!L.confirming){L.confirming=true;renderPlay();return}
+    L.busy=true;
+    act('POST','/api/vote',{option_id:L.pending}).then(function(){L.pending=null;L.confirming=false})
+      .catch(function(){L.confirming=false}).then(function(){L.busy=false;renderPlay()});
+    return;
+  }
+  if(el.closest('#bJoin'))doJoin();
+}
+$('#v-play').addEventListener('click',playClick);
+$('#v-play').addEventListener('keydown',function(e){
+  if((e.key==='Enter'||e.key===' ')&&e.target.id==='flip'){e.preventDefault();playClick(e)}
+  if(e.key==='Enter'&&(e.target.id==='pName'||e.target.id==='pPin'))doJoin();
+  if(e.key==='Enter'&&e.target.id==='lPin')doLogin();
+});
+$('#v-play').addEventListener('input',function(e){if(e.target.classList.contains('pin'))e.target.value=e.target.value.replace(/[^0-9]/g,'').slice(0,2)});
+
+/* ---------- result ---------- */
+function board(P,list,done,seed){
+  var t=totals(P,list),mx=Math.max(1,Math.max.apply(null,t.map(function(x){return Math.abs(x.total)})));
+  var lead=-1;
+  if(list.length){var top=Math.max.apply(null,t.map(function(x){return x.total}));var c=t.filter(function(x){return x.total===top});if(c.length===1)lead=c[0].i}
+  if(done)lead=pickWinner(t,seed).w.i;
+  return '<div class="board">'+t.map(function(x){
+    return '<div class="bar'+(x.i===lead?' lead':'')+'"><span class="nm">'+esc(x.name)+'</span>'
+      +'<div class="track"><div class="fill'+(x.total<0?' neg':'')+'" data-w="'+Math.round(Math.abs(x.total)/mx*100)+'"></div></div>'
+      +'<span class="val">'+sgn(x.total)+'<small>'+x.voters+' คน'+(x.i===lead?(done?' · ชนะ':' · นำ'):'')+'</small></span></div>';
+  }).join('')+'</div>';
+}
+function animateBars(){
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    document.querySelectorAll('.board .fill').forEach(function(f){f.style.width=f.dataset.w+'%'});
+  })});
+}
+function confetti(box){
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  var cols=['#FFC93C','#FF9DB8','#6FD3B5','#F2604F','#FFFFFF'];
+  for(var i=0;i<36;i++){var s=document.createElement('span');s.className='conf';
+    s.style.left=rnd(100)+'%';s.style.background=cols[rnd(cols.length)];s.style.animationDelay=(Math.random()*.8)+'s';box.appendChild(s)}
+}
+function summaryText(list){
+  return 'บทบาทตลอดทริป\n'+list.map(function(p){return p.name+' = '+roleName(p)+' ('+R(p.role_id).duty+')'}).join('\n');
+}
+function resultHtml(P){
+  var X=P.reveal,shown=X.shown;
+  var res=pickWinner(totals(P,shown),X.tie_seed);
+  var why={score:'ชนะด้วยคะแนนรวมสูงสุด',voters:'คะแนนรวมเท่ากัน ตัดสินด้วยจำนวนคนโหวตที่มากกว่า',random:'เสมอทั้งคะแนนและจำนวนคน ให้ดวงตัดสิน'}[res.why];
+  var left=X.leftover.map(function(id){var r=R(id);return r.name_m===r.name_f?r.name_m.replace('(ชื่อ)','ใคร'):r.name_m+' / '+r.name_f}).join(', ');
+  var h='<div class="win" data-win="'+P.id+'" style="border:3px solid var(--ink);border-radius:18px;padding:12px;margin-top:10px">'
+    +'<div class="winpic">'+photoHtml(P.options[res.w.i])+'</div><h2>'+esc(res.w.name)+' ชนะ!</h2>'
+    +'<p class="why">รวม '+sgn(res.w.total)+' คะแนน จาก '+res.w.voters+' คน · '+why+'</p></div>'
+    +'<div style="margin-top:12px">'+board(P,shown,true,X.tie_seed)+'</div>'
+    +'<div class="rg">'+shown.map(function(p){
+      var r=R(p.role_id),o=P.options[optIdx(P,p.vote)];
+      return '<div class="pc"><img loading="lazy" decoding="async" src="'+img(r.id,p.gender)+'" alt=""><b>'+esc(p.name)+'</b>'
+        +'<span class="rn">'+esc(roleName(p))+'</span>'
+        +'<span class="chip '+(p.weight<0?'neg':'pos')+'">'+sgn(p.weight)+' คะแนน</span>'
+        +'<span class="vt">โหวต '+esc(o?o.name:'-')+'</span></div>';
+    }).join('')+'</div>';
+  if(X.leftover.length)h+='<p class="note">การ์ดปริศนา (บทบาทที่ไม่มีใครสุ่มได้): <b>'+esc(left)+'</b></p>';
+  h+='<div class="row"><button class="btn" data-copy="'+P.id+'">คัดลอกสรุปบทบาท</button></div>'
+    +'<textarea class="copybox" data-copybox="'+P.id+'" readonly hidden aria-label="สรุปบทบาท"></textarea>';
+  return h;
+}
+function historyHtml(){
+  /* when nothing is open, the newest result is already shown at the top */
+  var list=(S.current&&S.current.status==='open')?S.history:S.history.slice(1);
+  if(!list.length)return '';
+  return '<section class="card"><h2>ประวัติการโหวต</h2>'+list.map(function(P,i){
+    var t=totals(P,P.reveal.shown),w=pickWinner(t,P.reveal.tie_seed).w;
+    var open=L.histOpen[P.id]!==undefined?L.histOpen[P.id]:false;   /* folded; tap to open */
+    return '<details class="hist" data-hist="'+P.id+'"'+(open?' open':'')+'><summary><b>'+esc(P.title)+'</b> · ชนะ: '+esc(w.name)+' ('+sgn(w.total)+')</summary>'+resultHtml(P)+'</details>';
+  }).join('')+'</section>';
+}
+function afterResult(){
+  animateBars();
+  if(L.celebrate){var box=document.querySelector('[data-win="'+L.celebrate+'"]');if(box){L.celebrate=null;confetti(box)}}
+}
+function renderRule(){$('#v-rule').innerHTML=introHtml()}
+document.addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.hist){L.histOpen[d.dataset.hist]=d.open;if(d.open)animateBars()}},true);
+document.addEventListener('click',function(e){
+  var b=e.target.closest('[data-copy]');if(!b||!S)return;
+  var P=S.history.filter(function(x){return String(x.id)===b.dataset.copy})[0];if(!P)return;
+  var txt=summaryText(P.reveal.shown),box=document.querySelector('[data-copybox="'+P.id+'"]');
+  var show=function(){box.hidden=false;box.value=txt;box.focus();box.select()};
+  try{navigator.clipboard.writeText(txt).then(function(){b.textContent='คัดลอกแล้ว'},show)}catch(err){show()}
+});
+
+/* ---------- boot ---------- */
+document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
+window.addEventListener('hashchange',function(){var h=location.hash.replace('#','');if(['play','rule','admin'].indexOf(h)>=0&&h!==L.tab)setTab(h)});
+var h0=location.hash.replace('#','');
+L.tab=['play','rule','admin'].indexOf(h0)>=0?h0:'play';
+['play','rule','admin'].forEach(function(k){$('#v-'+k).hidden=(k!==L.tab);$('#t-'+k).setAttribute('aria-selected',k===L.tab?'true':'false')});
+poll(true);
+setInterval(function(){if(!document.hidden)poll()},POLL_MS);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
+})();
+</script>
+</body>
+</html>
