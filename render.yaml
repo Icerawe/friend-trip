@@ -3,8 +3,8 @@ services:
     name: trip-vote
     runtime: python
     plan: free
-    buildCommand: pip install uv && uv sync --frozen
-    startCommand: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync python -m app
     healthCheckPath: /
     envVars:
       - key: DB_HOST

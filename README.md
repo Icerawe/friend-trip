@@ -20,7 +20,7 @@
 ```bash
 cp .env.example .env      # แล้วใส่ค่าจริง
 uv sync
-uv run --env-file .env uvicorn app.main:app --reload --port 8000
+uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env เอง
 ```
 
 - หน้าผู้เล่น: http://localhost:8000
@@ -75,7 +75,7 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 จะได้ไม่แตะข้อมูลใน `tripvote` เสร็จแล้วลบทั้ง schema ทิ้ง
 
 ```bash
-DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
+DB_SCHEMA=tripvote_test PORT=8765 RELOAD=0 uv run python -m app
 # ยิง API ทดสอบที่ :8765 แล้วลบ schema ทิ้ง:
 #   DROP SCHEMA tripvote_test CASCADE;
 ```
@@ -88,8 +88,8 @@ DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
 2. ใน Render เลือก **New → Blueprint** แล้วชี้มาที่ repo นี้ Render จะอ่าน `render.yaml`
 3. ใส่ค่า `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `ADMIN_KEY` ตอนสร้าง (`DB_PORT` และ `DB_NAME` ตั้งไว้ในไฟล์แล้ว)
 
-- build: `pip install uv && uv sync --frozen`
-- start: `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+- build: `pip install uv && uv sync --frozen --no-dev`
+- start: `uv run --no-sync python -m app` (`app/__main__.py`: 0.0.0.0:$PORT, proxy headers, no reload when `RENDER` is set)
 
 แพ็กเกจ Render แบบฟรีจะหลับเมื่อไม่มีคนใช้ คนแรกที่เปิดเว็บหลังจากนั้นต้องรอให้ server ตื่นสักพัก
 
@@ -97,7 +97,7 @@ DB_SCHEMA=tripvote_test uv run --env-file .env uvicorn app.main:app --port 8765
 
 ```
 app/
-  main.py               API ทั้งหมด (entrypoint: uvicorn app.main:app)
+  main.py               API ทั้งหมด (`app.main:app`; start: `python -m app` → `__main__.py`)
   schema.sql            ตารางและ migration (idempotent)
   data/roles.json       seed ตัวละคร 15 ตัว
   static/index.html     หน้าเว็บ 3 แท็บ: โหวต / กติกา / แอดมิน
