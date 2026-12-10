@@ -117,9 +117,19 @@ def test_join_twice_refused(world):
 
 def test_trip_quota(server, made):
     heavy = user(server, "heavy")
-    for i in range(5):
+    for i in range(3):
         new_trip(made, heavy, f"q{i}", play=False)
-    assert heavy.post("/api/trips", json={"name": "q6", "play": False}).status_code == 409
+    assert heavy.post("/api/trips", json={"name": "q4", "play": False}).status_code == 409
+
+
+def test_trip_holds_at_most_10_players(server, made):
+    boss = user(server, "boss")
+    code = new_trip(made, boss, "big", player="P0")
+    ok(boss.post(f"/api/t/{code}/roles/preset", json={"preset": "all"}))  # plenty of role slots
+    for i in range(1, 10):
+        ok(user(server, f"p{i}").post(f"/api/t/{code}/join", json={"name": f"P{i}", "gender": "m"}))
+    r = user(server, "p10").post(f"/api/t/{code}/join", json={"name": "P10", "gender": "m"})
+    assert r.status_code == 409 and "เต็ม" in r.json()["detail"]
 
 
 # ---------- admin rights ----------

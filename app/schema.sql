@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
+-- Usage limits (how many trips a user may own, how many players their trips hold) come from the user's tier.
+-- Tier names and their limits live in app/main.py (TIERS); see docs/spec/multi-trip.md. Everyone starts on 'default'.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tier text NOT NULL DEFAULT 'default';
+
 -- ---------- trips ----------
 
 -- One group. Also the lock that serialises joins / role changes / poll transitions inside that trip.

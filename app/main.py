@@ -59,7 +59,14 @@ PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
 HISTORY_LIMIT = 20
 PIN_MAX_FAILS, PIN_LOCK_MINUTES = 5, 5
-MAX_TRIPS_PER_USER = 5  # trips a user may own at once
+# Usage limits per tier (users.tier). A trip's player cap follows its owner's tier. docs/spec/multi-trip.md
+TIERS = {
+    "default": {"trips": 3, "players": 10},  # trips a user may own at once / players per trip
+}
+
+
+def limits(tier: str | None) -> dict:
+    return TIERS.get(tier or "default", TIERS["default"])
 CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # no 0/o, 1/l/i: easy to read out loud
 CODE_LEN = 8
 
@@ -362,6 +369,16 @@ def new_code(cur) -> str:
             return code
 
 
+def trip_limits(cur, tid: int) -> dict:
+    """Limits of the trip owner's tier (a trip with no owner yet, e.g. migrated trip 1: default)."""
+    cur.execute(
+        "SELECT u.tier FROM trip_admins a JOIN users u ON u.id = a.user_id WHERE a.trip_id = %s AND a.role = 'owner'",
+        (tid,),
+    )
+    row = cur.fetchone()
+    return limits(row and row["tier"])
+
+
 def add_player(cur, tid: int, user_id, name: str, gender: str) -> dict:
     """Draw a free role slot. Caller holds the trip lock, so two people can't draw the same last slot."""
     name = name.strip()
@@ -370,6 +387,10 @@ def add_player(cur, tid: int, user_id, name: str, gender: str) -> dict:
     cur.execute("SELECT 1 FROM players WHERE trip_id = %s AND name = %s", (tid, name))
     if cur.fetchone():
         raise err(409, "ชื่อนี้มีคนใช้แล้วในทริปนี้ ลองชื่ออื่น")
+    cap = trip_limits(cur, tid)["players"]
+    cur.execute("SELECT count(*) AS n FROM players WHERE trip_id = %s", (tid,))
+    if cur.fetchone()["n"] >= cap:
+        raise err(409, f"ทริปนี้เต็มแล้ว ({cap} คน)")
     slots = free_slots(cur, tid)
     if not slots:
         raise err(409, "ไม่มีบทบาทเหลือแล้ว ให้แอดมินเพิ่มช่องก่อน")
@@ -422,7 +443,8 @@ def start_session(cur, request: Request, response: Response, line_sub: str, name
 
 
 def user_out(u: dict) -> dict:
-    return {"id": str(u["id"]), "name": u["display_name"], "picture": u["picture_url"]}
+    return {"id": str(u["id"]), "name": u["display_name"], "picture": u["picture_url"],
+            "tier": u["tier"], "limits": limits(u["tier"])}
 
 
 @app.get("/api/config")
@@ -506,8 +528,9 @@ def create_trip(body: TripIn, ft_session: str | None = Cookie(None)):
                WHERE a.user_id = %s AND a.role = 'owner' AND t.archived_at IS NULL""",
             (user["id"],),
         )
-        if cur.fetchone()["n"] >= MAX_TRIPS_PER_USER:
-            raise err(409, f"สร้างทริปได้สูงสุด {MAX_TRIPS_PER_USER} ทริป ลบทริปเก่าก่อน")
+        max_trips = limits(user["tier"])["trips"]
+        if cur.fetchone()["n"] >= max_trips:
+            raise err(409, f"สร้างทริปได้สูงสุด {max_trips} ทริป ลบทริปเก่าก่อน")
         if body.play and not (body.player_name and body.gender):
             raise err(422, "ใส่ชื่อเล่นและเพศของคุณ หรือเลือกไม่ร่วมเล่น")
         code = new_code(cur)
@@ -553,6 +576,7 @@ def state(r: TripReq = Depends()):
         )
         players = cur.fetchall()
         slots = free_slots(cur, tid)
+        max_players = trip_limits(cur, tid)["players"]
         current = active_poll(cur, tid)
         cur.execute("SELECT * FROM polls WHERE trip_id = %s AND status = 'closed' ORDER BY id DESC LIMIT %s",
                     (tid, HISTORY_LIMIT))
@@ -629,6 +653,7 @@ def state(r: TripReq = Depends()):
         "score_range": ctx.trip["score_range"],
         "score_mode": ctx.trip["score_mode"],
         "free_slots": len(slots),
+        "max_players": max_players,
         "roles": [
             {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty", "fixed_score")},
              "score": scores.get(r["id"], 0)}
