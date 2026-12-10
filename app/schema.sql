@@ -48,8 +48,7 @@ CREATE TABLE IF NOT EXISTS trips (
   archived_at timestamptz
 );
 
--- Who may run the trip. The creator is 'owner'; the owner can add 'admin's. Trip 1 (migrated) starts with none
--- until someone claims it with the old ADMIN_KEY.
+-- Who may run the trip. The creator is 'owner'; the owner can add 'admin's.
 CREATE TABLE IF NOT EXISTS trip_admins (
   trip_id  int  NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
   user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -87,8 +86,7 @@ CREATE TABLE IF NOT EXISTS daily_scores (
 -- ---------- players ----------
 
 -- A player holds one role for as long as the admin doesn't reset roles; it carries across polls.
--- user_id links the player to a LINE account. Players copied from the single-room schema have none yet:
--- they claim their row with their old PIN the first time they open the trip with LINE.
+-- user_id links the player to a LINE account (NULL once that account is gone).
 CREATE TABLE IF NOT EXISTS players (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   trip_id    int  NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
@@ -97,10 +95,6 @@ CREATE TABLE IF NOT EXISTS players (
   gender     char(1) NOT NULL CHECK (gender IN ('m', 'f')),
   role_id    text NOT NULL,
   flipped    boolean NOT NULL DEFAULT false,
-  -- legacy PIN (0-99), only used to claim a migrated player; cleared once claimed
-  pin              smallint CHECK (pin BETWEEN 0 AND 99),
-  pin_fails        int NOT NULL DEFAULT 0,
-  pin_locked_until timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (trip_id, name),
   UNIQUE (trip_id, id),

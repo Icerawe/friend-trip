@@ -59,7 +59,6 @@ MAX_PHOTO = 3 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
 HISTORY_LIMIT = 20
-PIN_MAX_FAILS, PIN_LOCK_MINUTES = 5, 5
 # Usage limits per tier (users.tier). A trip's player cap follows its owner's tier. docs/spec/multi-trip.md
 TIERS = {
     "default": {"trips": 3, "players": 10},  # trips a user may own at once / players per trip
@@ -128,7 +127,7 @@ def migrate() -> None:
             """SELECT EXISTS (SELECT 1 FROM information_schema.tables
                               WHERE table_schema = %s AND table_name = 'room') AS x""", (SCHEMA,)
         ).fetchone()["x"]
-        if legacy:  # single-room schema: copy it into a new schema with scripts/migrate_multitrip.py instead
+        if legacy:  # the old single-room schema (friendtrip): never run on it, its data stays as it is
             raise RuntimeError(f"DB_SCHEMA={SCHEMA} holds the old single-room tables; point DB_SCHEMA at a new schema")
         c.execute((ROOT / "app" / "schema.sql").read_text())
         with c.cursor() as cur:
@@ -569,7 +568,7 @@ def state(r: TripReq = Depends()):
         cur.execute("SELECT * FROM roles WHERE trip_id = %s ORDER BY sort", (tid,))
         roles = cur.fetchall()
         cur.execute(
-            """SELECT id, user_id, name, gender, role_id, flipped, pin IS NOT NULL AS has_pin
+            """SELECT id, user_id, name, gender, role_id, flipped
                FROM players WHERE trip_id = %s ORDER BY created_at""",
             (tid,),
         )
@@ -659,9 +658,7 @@ def state(r: TripReq = Depends()):
             for r in roles
             if admin or (r["enabled"] and r["count"] > 0) or r["id"] in needed
         ],
-        # claimable: migrated players with no LINE account yet; the caller may take one over with its old PIN
-        "players": [{"id": str(p["id"]), "name": p["name"],
-                     "claimable": not me and p["user_id"] is None and p["has_pin"]} for p in players],
+        "players": [{"id": str(p["id"]), "name": p["name"]} for p in players],
         "me": me and {
             "id": str(me["id"]), "name": me["name"], "gender": me["gender"],
             "role_id": me["role_id"], "flipped": me["flipped"],
@@ -692,54 +689,6 @@ def join(body: JoinIn, r: TripReq = Depends()):
         if ctx.me:
             raise err(409, "คุณอยู่ในทริปนี้แล้ว")
         add_player(cur, ctx.tid, ctx.user["id"], body.name, body.gender)
-    return {"ok": True}
-
-
-class ClaimIn(BaseModel):
-    player_id: uuid.UUID
-    pin: int = Field(ge=0, le=99)
-
-
-@t.post("/claim")
-def claim(body: ClaimIn, r: TripReq = Depends()):
-    """A player from before LINE sign-in takes over their old name with its PIN (once). Too many wrong PINs
-    lock the name for a while."""
-    with pool.connection() as c, c.cursor() as cur:
-        ctx = open_trip(cur, r, lock=True)
-        if ctx.me:
-            raise err(409, "บัญชี LINE นี้มีชื่อในทริปนี้แล้ว")
-        cur.execute(
-            """SELECT pin, user_id, pin_locked_until > now() AS locked FROM players
-               WHERE id = %s AND trip_id = %s FOR UPDATE""",
-            (body.player_id, ctx.tid),
-        )
-        row = cur.fetchone()
-        if not row:
-            raise err(404, "ไม่มีชื่อนี้แล้ว")
-        if row["user_id"] is not None or row["pin"] is None:
-            raise err(409, "ชื่อนี้ผูกกับบัญชี LINE แล้ว")
-        if row["locked"]:
-            raise err(429, f"ใส่ PIN ผิดหลายครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
-        if row["pin"] != body.pin:
-            cur.execute(
-                """UPDATE players SET pin_fails = pin_fails + 1,
-                       pin_locked_until = CASE WHEN pin_fails + 1 >= %s
-                                               THEN now() + make_interval(mins => %s) END
-                   WHERE id = %s RETURNING pin_fails""",
-                (PIN_MAX_FAILS, PIN_LOCK_MINUTES, body.player_id),
-            )
-            fails = cur.fetchone()["pin_fails"]
-            if fails >= PIN_MAX_FAILS:
-                cur.execute("UPDATE players SET pin_fails = 0 WHERE id = %s", (body.player_id,))
-                c.commit()
-                raise err(429, f"ใส่ PIN ผิด {PIN_MAX_FAILS} ครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
-            c.commit()  # keep the fail count even though we answer with an error
-            raise err(403, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
-        cur.execute(
-            """UPDATE players SET user_id = %s, pin = NULL, pin_fails = 0, pin_locked_until = NULL
-               WHERE id = %s""",
-            (ctx.user["id"], body.player_id),
-        )
     return {"ok": True}
 
 
@@ -1174,26 +1123,6 @@ def delete_trip(body: DeleteTripIn, r: TripReq = Depends()):
             cur.execute(sql.SQL("DELETE FROM {} WHERE trip_id = %s").format(sql.Identifier(table)), (ctx.tid,))
         cur.execute("DELETE FROM trips WHERE id = %s", (ctx.tid,))
     storage.delete(keys)
-    return {"ok": True}
-
-
-class AdminKeyIn(BaseModel):
-    key: str = Field(min_length=1, max_length=200)
-
-
-@t.post("/claim-admin")
-def claim_admin(body: AdminKeyIn, r: TripReq = Depends()):
-    """Migrated trip with no admin yet: whoever knows the old ADMIN_KEY becomes its owner (one time)."""
-    real = os.environ.get("ADMIN_KEY", "")
-    with pool.connection() as c, c.cursor() as cur:
-        ctx = open_trip(cur, r, lock=True)
-        cur.execute("SELECT EXISTS (SELECT 1 FROM trip_admins WHERE trip_id = %s) AS x", (ctx.tid,))
-        if cur.fetchone()["x"]:
-            raise err(409, "ทริปนี้มีเจ้าของแล้ว")
-        if not real or not secrets.compare_digest(body.key.encode(), real.encode()):
-            raise err(403, "รหัสแอดมินไม่ถูกต้อง")
-        cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')",
-                    (ctx.tid, ctx.user["id"]))
     return {"ok": True}
 
 

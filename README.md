@@ -24,9 +24,9 @@ uv sync
 uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env เอง
 ```
 
-- หน้าผู้เล่น: http://localhost:8000
-- แท็บแอดมิน: http://localhost:8000/#admin (ใส่ `ADMIN_KEY`)
-- ทดสอบหลายผู้เล่นพร้อมกัน: เปิด incognito หรือเบราว์เซอร์อื่น เพราะ 1 cookie = ผู้เล่น 1 คน
+- `.env` ในเครื่องใช้ค่าของ uat ทั้งหมด บวก `DEV_LOGIN=1` (เข้าด้วยชื่อแทน LINE) ดู [multi-trip.md](docs/spec/multi-trip.md)
+- หน้าแรก: http://localhost:8000 (ทริปของฉัน / สร้างทริป) · ทริป: http://localhost:8000/t/{รหัส}
+- ทดสอบหลายผู้เล่นพร้อมกัน: เปิด incognito หรือเบราว์เซอร์อื่น เพราะ 1 cookie = บัญชี 1 คน
 
 ## Environment variables
 
@@ -34,11 +34,12 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 |---|---|
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | ค่าเชื่อมต่อ Postgres (Supabase pooler แบบ session mode ใช้ port 5432) |
 | `DB_SSLMODE` | ค่าเริ่มต้น `require` |
-| `DB_SCHEMA` | schema ที่เก็บตาราง ค่าเริ่มต้น `friendtrip` |
+| `DB_SCHEMA` | schema ที่เก็บตาราง: prod `friendtrip_prod` / uat `friendtrip_uat` (ห้ามชี้ไปที่ `friendtrip` เดิม แอปจะไม่ start) |
 | `DB_POOL_MAX` | จำนวน connection สูงสุด ค่าเริ่มต้น 5 |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_ENDPOINT_URL`, `S3_REGION` | ที่เก็บรูปใบเสร็จ (Supabase Storage แบบ S3) ใช้ key ชุดเดียวกับ badminton-rank |
-| `S3_BUCKET` | bucket แบบ private ชื่อ `friend-trip` ถ้าไม่ตั้ง ช่องแนบรูปใบเสร็จจะถูกซ่อน |
-| `ADMIN_KEY` | รหัสเข้าแท็บแอดมิน ถ้าไม่ตั้ง จะเข้าแท็บแอดมินไม่ได้ |
+| `S3_BUCKET` | bucket แบบ private: prod `friend-trip-prod` / uat `friend-trip-uat` ถ้าไม่ตั้ง ช่องแนบรูปใบเสร็จจะถูกซ่อน |
+| `LINE_CHANNEL_ID`, `LIFF_ID` | LINE Login channel และ LIFF app ของแต่ละ environment |
+| `DEV_LOGIN` | `1` = เข้าด้วยชื่อแทน LINE ใช้ในเครื่องเท่านั้น ห้ามตั้งบน Render |
 
 `.env` อยู่ใน `.gitignore` แล้ว ห้าม commit
 
@@ -53,9 +54,10 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 | ตาราง | เก็บอะไร |
 |---|---|
 | `roles` | ตัวละคร 15 ตัว: ชื่อชาย/หญิง หน้าที่ จำนวนช่อง เปิด/ปิด ลำดับ (`sort` ตาม `roles.json`) คะแนนตายตัว `fixed_score` |
-| `room` | ตั้งค่าห้อง: วิธีให้คะแนน `score_mode` (`fixed` / `random`), จำนวนสมาชิกในทริป N `score_range` (โหมดสุ่ม: −N+int(N/2) ถึง +N), เลขทริป `trip_id` (ห้องเต็มเมื่อช่องบทบาทหมด) |
+| `users`, `sessions` | บัญชี LINE (user ID, ชื่อ, รูป, tier) และ session cookie (เก็บแค่ hash) |
+| `trips`, `trip_admins` | ทริป: รหัส ชื่อ `score_mode` (`fixed` / `random`) `score_range` รอบบิล · เจ้าของและแอดมินของทริป |
 | `daily_scores` | คะแนนของแต่ละบทบาทในแต่ละวัน (เวลาไทย) |
-| `players` | ผู้เล่น: ชื่อ เพศ บทบาท PIN และ token สำหรับ cookie |
+| `players` | ผู้เล่นในทริป: บัญชี LINE ชื่อ เพศ บทบาท |
 | `polls` | เรื่องที่โหวต: draft → open → closed เปิดได้ทีละเรื่อง |
 | `options` | choice ของแต่ละเรื่อง พร้อมรูปที่อัปโหลด (เก็บเป็น `bytea`) |
 | `votes` | โหวต เก็บสำเนาชื่อ บทบาท และคะแนน ณ ตอนโหวต ผลเก่าจึงไม่เปลี่ยน |
@@ -70,33 +72,29 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 
 ## กติกาที่โค้ดบังคับไว้
 
-- **ซ่อนข้อมูลจริง:** `/api/state` ไม่ส่งบทบาทหรือโหวตของคนอื่นจนกว่าเรื่องจะปิด และไม่ส่ง PIN ไปเลย
-- **กันชนกัน:** การสุ่มบทบาท การโหวต และการเปลี่ยนสถานะเรื่อง ล็อกแถว `room` (`SELECT … FOR UPDATE`)
+- **ซ่อนข้อมูลจริง:** `/api/state` ไม่ส่งบทบาทหรือโหวตของคนอื่นจนกว่าเรื่องจะปิด และไม่ส่งข้อมูลของทริปอื่นเลย
+- **กันชนกัน:** การสุ่มบทบาท การโหวต และการเปลี่ยนสถานะเรื่อง ล็อกแถวของทริปนั้นใน `trips` (`SELECT … FOR UPDATE`)
   ทำให้สองคนไม่ได้ช่องสุดท้ายซ้ำกัน และมีโหวตคนสุดท้ายแค่คนเดียวที่ปิดเรื่อง
 - **ปิดเรื่องอัตโนมัติ:** ทุกคนในห้องโหวตครบ (อย่างน้อย 2 คน) ระบบปิดเรื่องและสรุปผลทันที
   แอดมินกด "ปิดโหวตตอนนี้" ได้ถ้ามีคนไม่ยอมโหวต
 - **คะแนนรายวัน:** สุ่มใหม่ตอนเปิดเว็บครั้งแรกของวัน ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเมื่อวานต่อ
-- **PIN:** ผิด 5 ครั้งติด ชื่อนั้นล็อก 5 นาที
 - **บิล:** เงินเก็บเป็นสตางค์ (int) ยอดรายคนรวมเท่ายอดรวมเสมอ · รีเซ็ตบทบาท/เอาผู้เล่นออกไม่ได้ถ้ายังอยู่ในบิล
 
 ## ทดสอบ
 
-ยังไม่มีชุดทดสอบใน repo ที่ผ่านมาทดสอบแบบ end-to-end กับ Supabase จริง โดยตั้ง `DB_SCHEMA=friendtrip_test`
-จะได้ไม่แตะข้อมูลใน `friendtrip` เสร็จแล้วลบทั้ง schema ทิ้ง
+`tests/test_multitrip.py` ยิง API จริงกับ Supabase (เข้าระบบด้วย `DEV_LOGIN`) ทุกทริปที่เทสสร้างจะถูกลบเมื่อจบ
 
 ```bash
-DB_SCHEMA=friendtrip_test PORT=8765 RELOAD=0 uv run python -m app
-# ยิง API ทดสอบที่ :8765 แล้วลบ schema ทิ้ง:
-#   DROP SCHEMA friendtrip_test CASCADE;
+uv run pytest            # ใช้ DB_SCHEMA จาก .env (friendtrip_uat)
 ```
 
-อย่าทดสอบใน schema `friendtrip` เพราะเป็นข้อมูลที่ใช้งานจริง
+อย่าทดสอบใน schema ของ prod · `uv run pytest` รันได้เฉพาะ schema ที่ลงท้ายด้วย `_uat`, `_dev` หรือ `_test`
 
 ## Deploy ขึ้น Render
 
 1. push repo ขึ้น GitHub
 2. ใน Render เลือก **New → Blueprint** แล้วชี้มาที่ repo นี้ Render จะอ่าน `render.yaml`
-3. ใส่ค่า `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `ADMIN_KEY` ตอนสร้าง (`DB_PORT` และ `DB_NAME` ตั้งไว้ในไฟล์แล้ว)
+3. ใส่ค่า `DB_HOST`, `DB_USER`, `DB_PASSWORD` และ S3 key ตอนสร้าง (`DB_PORT` และ `DB_NAME` ตั้งไว้ในไฟล์แล้ว)
 
 - build: `pip install uv && uv sync --frozen --no-dev`
 - start: `uv run --no-sync python -m app` (`app/__main__.py`: 0.0.0.0:$PORT, proxy headers, no reload when `RENDER` is set)

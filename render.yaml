@@ -29,8 +29,6 @@ services:
         value: ap-southeast-1
       - key: S3_BUCKET
         value: friend-trip-prod
-      - key: ADMIN_KEY
-        sync: false
       - key: LINE_CHANNEL_ID
         value: "2013110441"
       - key: LIFF_ID

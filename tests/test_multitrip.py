@@ -150,10 +150,6 @@ def test_owner_of_other_trip_is_not_admin_here(world):
     assert world["cat"].post(f"/api/t/{world['a']}/polls", json={"title": "x"}).status_code == 403
 
 
-def test_claim_admin_refused_when_owned(world):
-    assert world["bob"].post(f"/api/t/{world['a']}/claim-admin", json={"key": "anything"}).status_code == 409
-
-
 def test_add_and_remove_admin(world):
     a, bob_uid = world["a"], None
     s = state(world["ann"], a)
