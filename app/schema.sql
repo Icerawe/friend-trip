@@ -1,4 +1,4 @@
--- Runs on every app start (idempotent). The app creates the schema (DB_SCHEMA, default tripvote)
+-- Runs on every app start (idempotent). The app creates the schema (DB_SCHEMA, default friendtrip)
 -- and sets search_path before running this file. The database is shared with other projects;
 -- the schema already isolates this app, so table names carry no prefix
 -- (standard for every webapp project, see ~/.claude/skills/webapp-db).
