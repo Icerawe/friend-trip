@@ -226,6 +226,13 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 </style>
 <section class="view" id="v-bill" hidden aria-labelledby="t-bill"></section>
 </main>
+<dialog id="viewer" aria-label="รูปใบเสร็จ"><button class="btn" id="viewerClose" aria-label="ปิดรูป">✕ ปิด</button><img id="viewerImg" alt=""></dialog>
+<style>
+#viewer{border:3px solid var(--ink);border-radius:18px;padding:10px;background:var(--card);min-width:min(90vw,320px);max-width:min(96vw,900px);max-height:92vh;box-sizing:border-box}
+#viewer::backdrop{background:rgba(59,42,34,.6)}
+#viewer img{display:block;max-width:100%;max-height:calc(92vh - 80px);margin:8px auto 0;border-radius:10px;object-fit:contain}
+#viewerClose{display:block;margin-left:auto;padding:4px 14px;font-size:15px}
+</style>
 <style>
 .rg{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 @media(max-width:560px){
@@ -788,7 +795,7 @@ function expListHtml(){
     return '<details class="hist"><summary><b>'+esc(e.title)+'</b> · '+baht(e.amount)+' บาท<br><small>'+esc(pName(e.payer))+' จ่าย · '+(e.mode==='equal'?'หารเท่า ':'กำหนดเอง ')+ids.length+' คน</small></summary>'
       +'<div class="plist" style="margin-top:8px">'+ids.map(function(id){return '<span class="chip">'+esc(pName(id))+' '+baht(e.shares[id])+'</span>'}).join('')+'</div>'
       +(e.note?'<p class="note">'+esc(e.note)+'</p>':'')
-      +(e.receipt?'<a class="rcpt" href="'+esc(e.receipt)+'" target="_blank" rel="noopener"><img loading="lazy" src="'+esc(e.receipt)+'" alt="รูปใบเสร็จ '+esc(e.title)+'"></a>':'')
+      +(e.receipt?'<a class="rcpt" data-view="'+esc(e.receipt)+'" href="'+esc(e.receipt)+'"><img loading="lazy" src="'+esc(e.receipt)+'" alt="รูปใบเสร็จ '+esc(e.title)+'"></a>':'')
       +(can?'<div class="row"><button class="btn" data-edit="'+e.id+'">แก้</button><button class="btn ghost" data-delexp="'+e.id+'">ลบ</button></div>':'')+'</details>';
   }).join('')+'</section>';
 }
@@ -844,6 +851,19 @@ $('#v-bill').addEventListener('click',function(e){
     Object.keys(x.shares).forEach(function(k){nf.sel[k]=true;nf.cust[k]=String(x.shares[k]/100)});
     L.bf=nf;renderBill();window.scrollTo({top:0,behavior:'smooth'});return}
 });
+
+/* ---------- picture viewer (receipts) ---------- */
+(function(){
+  var dlg=$('#viewer');
+  function close(){if(dlg.open)dlg.close();$('#viewerImg').removeAttribute('src')}
+  document.addEventListener('click',function(e){
+    var a=e.target.closest('[data-view]');if(!a||typeof dlg.showModal!=='function')return;
+    e.preventDefault();$('#viewerImg').src=a.dataset.view;$('#viewerImg').alt=(a.querySelector('img')||{}).alt||'';dlg.showModal();
+  });
+  $('#viewerClose').addEventListener('click',close);
+  dlg.addEventListener('click',function(e){if(e.target===dlg)close()});  /* tap outside the picture */
+  dlg.addEventListener('close',function(){$('#viewerImg').removeAttribute('src')});  /* Esc / back */
+})();
 
 /* ---------- boot ---------- */
 document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
