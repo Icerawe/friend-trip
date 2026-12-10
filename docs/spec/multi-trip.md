@@ -76,21 +76,29 @@
 
 ## ตั้งค่า (env)
 
-| ตัวแปร | ค่า |
-|---|---|
-| `LINE_CHANNEL_ID` | Channel ID ของ LINE Login channel (provider "Friend-Trip") ใช้ตรวจ ID token |
-| `LIFF_ID` | LIFF app ID ที่ frontend ใช้ |
-| `ADMIN_KEY` | รหัสแอดมินเดิม ใช้ครั้งเดียวตอนรับเป็นเจ้าของทริปแรก |
-| `DEV_LOGIN` | `1` = เข้าสู่ระบบด้วยชื่อโดยไม่ผ่าน LINE ใช้ตอน dev และตอนเทสในเครื่องเท่านั้น **ห้ามตั้งบน Render** |
-| `DB_SCHEMA` | prod `friendtrip_prod` (หลังสลับ) / uat `friendtrip_uat` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
-| `S3_BUCKET` | prod `friend-trip-prod` / uat `friend-trip-uat` ห้ามใช้ร่วมกัน เพราะลบบิลหรือทริปใน uat จะลบไฟล์ใน bucket ด้วย |
-
-### Environment
-
-มีแค่ 2 ชุด: **prod** (branch `main`) และ **uat** (branch `uat`) ไม่มี dev แยก
+มีแค่ 2 ชุด: **prod** และ **uat** ไม่มี dev แยก
 - งานใหม่แตก branch จาก `uat` แล้ว merge กลับเข้า `uat` ก่อน ผ่านแล้วค่อย merge `uat` เข้า `main`
-- ตอน dev ในเครื่องใช้ค่าของ uat ทั้งหมด (`DB_SCHEMA`, `S3_BUCKET`, `LIFF_ID`) บวก `DEV_LOGIN=1`
-- uat มี LIFF app ของตัวเอง ("Friend Trip (uat)") ที่ Endpoint URL ชี้ไป service uat บน Render อยู่ใน LINE Login channel เดียวกับ prod
+- ตอน dev ในเครื่องใช้ค่าของ uat ทั้งหมด บวก `DEV_LOGIN=1`
+
+| | prod | uat |
+|---|---|---|
+| URL | (service prod เดิม) | https://friend-trip-uat.onrender.com |
+| branch | `main` | `uat` |
+| Render | project friend-trip / PROD | project friend-trip / UAT |
+| `DB_SCHEMA` | `friendtrip` → **`friendtrip_prod`** ตอนสลับ | `friendtrip_uat` |
+| `S3_BUCKET` | `friend-trip` → **`friend-trip-prod`** ตอนสลับ | `friend-trip-uat` |
+| `LINE_CHANNEL_ID` | `2013110441` | `2013113195` |
+| `LIFF_ID` | `2013110441-rrGcd53h` | `2013113195-j8k13awc` |
+| ลิงก์ชวนเพื่อน | `https://liff.line.me/2013110441-rrGcd53h/t/{รหัส}` | `https://liff.line.me/2013113195-j8k13awc/t/{รหัส}` |
+| สถานะ LINE channel | Publish ตอนสลับ | Developing ตลอด (เข้าได้เฉพาะ Tester ใน Roles) |
+| `ADMIN_KEY` | รหัสแอดมินเดิม ลบได้หลังรับเป็นเจ้าของทริปแรกแล้ว | เหมือน prod |
+| `DEV_LOGIN` | **ห้ามตั้ง** | **ห้ามตั้ง** (ใช้ในเครื่องเท่านั้น) |
+| DB_HOST / USER / PASSWORD, S3 key / endpoint | ชุดเดียวกัน (Supabase project เดียว) | ชุดเดียวกัน |
+
+- LINE channel ทั้ง 2 ตัวอยู่ใต้ provider **Friend-Trip** ทำให้ userId ของคนเดียวกันตรงกันทั้งสองที่ (userId ผูกกับ provider)
+- แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`)
+- ห้ามใช้ bucket ร่วมกัน เพราะการลบบิลหรือทริปจะลบไฟล์ใน bucket ด้วย
+- LIFF app ตั้ง Size: Full, Scopes: `openid` `profile`, Add friend option: Off และเปิด shareTargetPicker
 
 ## ย้ายข้อมูลและสลับขึ้น prod
 
