@@ -6,7 +6,8 @@ Behaviour reference: docs/ui/v0-draft.html (draft) + CHANGELOG.md, with docs/spe
 - a poll closes and shows its result by itself once every player has voted
 - role scores are re-drawn every day (Asia/Bangkok) in -N..+N; a vote keeps the score of the day it was cast
 
-Multi-trip (docs/spec/multi-trip.md): anyone signed in with LINE (LIFF) can create a trip and becomes its owner.
+Multi-trip (docs/spec/multi-trip.md): anyone signed in with LINE (LIFF) can create a trip and becomes its owner
+(and always a player of it).
 Friends open /t/{code}. Every trip endpoint lives under /api/t/{code} and goes through open_trip(), which
 resolves the trip, the signed-in user, their player in this trip and whether they are an admin of it.
 Every query below filters on that trip's id; composite FKs in schema.sql stop cross-trip rows as a second line.
@@ -513,10 +514,10 @@ def me(ft_session: str | None = Cookie(None)):
 # ---------- trips ----------
 
 class TripIn(BaseModel):
+    """The creator always plays in their own trip: their nickname and gender come with the trip."""
     name: str = Field(min_length=1, max_length=60)
-    play: bool = True                                  # the creator joins as a player too
-    player_name: str | None = Field(None, max_length=12)
-    gender: str | None = Field(None, pattern="^[mf]$")
+    player_name: str = Field(min_length=1, max_length=12)
+    gender: str = Field(pattern="^[mf]$")
 
 
 @app.post("/api/trips")
@@ -532,8 +533,6 @@ def create_trip(body: TripIn, ft_session: str | None = Cookie(None)):
         max_trips = limits(user["tier"])["trips"]
         if cur.fetchone()["n"] >= max_trips:
             raise err(409, f"สร้างทริปได้สูงสุด {max_trips} ทริป ลบทริปเก่าก่อน")
-        if body.play and not (body.player_name and body.gender):
-            raise err(422, "ใส่ชื่อเล่นและเพศของคุณ หรือเลือกไม่ร่วมเล่น")
         code = new_code(cur)
         cur.execute("INSERT INTO trips (code, name, created_by) VALUES (%s, %s, %s) RETURNING id",
                     (code, body.name.strip(), user["id"]))
@@ -541,8 +540,7 @@ def create_trip(body: TripIn, ft_session: str | None = Cookie(None)):
         cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')", (tid, user["id"]))
         sync_roles(cur, tid)
         apply_preset(cur, tid, DEFAULT_PRESET)
-        if body.play:
-            add_player(cur, tid, user["id"], body.player_name, body.gender)
+        add_player(cur, tid, user["id"], body.player_name, body.gender)
     return {"ok": True, "code": code}
 
 

@@ -52,8 +52,8 @@ def ok(r, status=200):
     return r.json()
 
 
-def new_trip(made, client, name, play=True, player="me", gender="m"):
-    code = ok(client.post("/api/trips", json={"name": name, "play": play, "player_name": player, "gender": gender}))["code"]
+def new_trip(made, client, name, player="me", gender="m"):
+    code = ok(client.post("/api/trips", json={"name": name, "player_name": player, "gender": gender}))["code"]
     made.append((client, code))
     return code
 
@@ -78,7 +78,7 @@ def state(c, code):
 def test_needs_sign_in(server, world):
     anon = TestClient(app)
     assert anon.get(f"/api/t/{world['a']}/state").status_code == 401
-    assert anon.post("/api/trips", json={"name": "x", "play": False}).status_code == 401
+    assert anon.post("/api/trips", json={"name": "x", "player_name": "x", "gender": "m"}).status_code == 401
     assert anon.get("/api/me").status_code == 401
 
 
@@ -118,8 +118,13 @@ def test_join_twice_refused(world):
 def test_trip_quota(server, made):
     heavy = user(server, "heavy")
     for i in range(3):
-        new_trip(made, heavy, f"q{i}", play=False)
-    assert heavy.post("/api/trips", json={"name": "q4", "play": False}).status_code == 409
+        new_trip(made, heavy, f"q{i}")
+    assert heavy.post("/api/trips", json={"name": "q4", "player_name": "me", "gender": "m"}).status_code == 409
+
+
+def test_creator_must_play(server):
+    c = user(server, "lazy")
+    assert c.post("/api/trips", json={"name": "no player"}).status_code == 422
 
 
 def test_trip_holds_at_most_10_players(server, made):
@@ -278,7 +283,7 @@ def test_kick_player_of_other_trip(world):
 
 def test_delete_trip_owner_only(server, made):
     own, other = user(server, "own"), user(server, "other")
-    code = ok(own.post("/api/trips", json={"name": "tmp", "play": True, "player_name": "O", "gender": "m"}))["code"]
+    code = ok(own.post("/api/trips", json={"name": "tmp", "player_name": "O", "gender": "m"}))["code"]
     ok(other.post(f"/api/t/{code}/join", json={"name": "P", "gender": "f"}))
     assert other.request("DELETE", f"/api/t/{code}", json={"confirm": code}).status_code == 403
     assert own.request("DELETE", f"/api/t/{code}", json={"confirm": "wrong"}).status_code == 400
