@@ -95,7 +95,7 @@
 | `DEV_LOGIN` | **ห้ามตั้ง** | **ห้ามตั้ง** (ใช้ในเครื่องเท่านั้น) |
 | DB_HOST / USER / PASSWORD, S3 key / endpoint | ชุดเดียวกัน (Supabase project เดียว) | ชุดเดียวกัน |
 
-- LINE channel ทั้ง 2 ตัวอยู่ใต้ provider **Friend-Trip** ทำให้ userId ของคนเดียวกันตรงกันทั้งสองที่ (userId ผูกกับ provider)
+- LINE channel อยู่คนละ provider: prod อยู่ใน **Friend-Trip** ส่วน uat อยู่ใน **Friend-Trip-UAT** userId ผูกกับ provider คนเดียวกันจึงได้ userId คนละค่าในแต่ละที่ ซึ่งไม่เป็นปัญหาเพราะฐานข้อมูลแยกกัน แต่ถ้าจะมี bot (Messaging API) ของ prod ในอนาคต ต้องสร้างใน provider **Friend-Trip**
 - แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`)
 - ห้ามใช้ bucket ร่วมกัน เพราะการลบบิลหรือทริปจะลบไฟล์ใน bucket ด้วย
 - LIFF app ตั้ง Size: Full, Scopes: `openid` `profile`, Add friend option: Off และเปิด shareTargetPicker
