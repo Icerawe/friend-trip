@@ -31,3 +31,7 @@ services:
         value: friend-trip
       - key: ADMIN_KEY
         sync: false
+      - key: LINE_CHANNEL_ID
+        value: "2013110441"
+      - key: LIFF_ID
+        value: 2013110441-rrGcd53h

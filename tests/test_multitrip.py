@@ -1,0 +1,276 @@
+"""Multi-trip API tests: trip isolation, roles of owner / admin / player, core poll and bill flow.
+
+Runs against the real database in DB_SCHEMA, which must be a dev/test schema (never prod):
+    DB_SCHEMA=friendtrip_dev uv run pytest
+Sign-in uses the DEV_LOGIN fake-LINE endpoint. Every trip a test creates is deleted at the end.
+"""
+
+import os
+import uuid
+
+import pytest
+
+os.environ["DEV_LOGIN"] = "1"  # before app.main is imported
+
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv()
+if not os.environ.get("DB_SCHEMA", "").endswith(("_dev", "_test")):
+    pytest.skip("DB_SCHEMA must end with _dev or _test", allow_module_level=True)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+RUN = uuid.uuid4().hex[:6]  # keeps fake users of parallel / repeated runs apart
+
+
+@pytest.fixture(scope="module")
+def server():
+    with TestClient(app) as c:  # runs the lifespan (pool + migrate) once
+        yield c
+
+
+@pytest.fixture(scope="module")
+def made(server):
+    """Codes of trips created in this module, deleted afterwards by their owner client."""
+    out: list[tuple[TestClient, str]] = []
+    yield out
+    for client, code in out:
+        client.request("DELETE", f"/api/t/{code}", json={"confirm": code})
+
+
+def user(server, name: str) -> TestClient:
+    c = TestClient(app)  # no `with`: shares the pool the server fixture opened
+    r = c.post("/api/auth/dev", json={"name": f"{name}-{RUN}"})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def ok(r, status=200):
+    assert r.status_code == status, f"{r.status_code} {r.text}"
+    return r.json()
+
+
+def new_trip(made, client, name, play=True, player="me", gender="m"):
+    code = ok(client.post("/api/trips", json={"name": name, "play": play, "player_name": player, "gender": gender}))["code"]
+    made.append((client, code))
+    return code
+
+
+@pytest.fixture(scope="module")
+def world(server, made):
+    """Trip A: owner Ann + player Bob. Trip B: owner Cat + player Dan."""
+    ann, bob, cat, dan = (user(server, n) for n in ("ann", "bob", "cat", "dan"))
+    a = new_trip(made, ann, "Trip A", player="Ann", gender="f")
+    b = new_trip(made, cat, "Trip B", player="Cat", gender="f")
+    ok(bob.post(f"/api/t/{a}/join", json={"name": "Bob", "gender": "m"}))
+    ok(dan.post(f"/api/t/{b}/join", json={"name": "Dan", "gender": "m"}))
+    return dict(ann=ann, bob=bob, cat=cat, dan=dan, a=a, b=b)
+
+
+def state(c, code):
+    return ok(c.get(f"/api/t/{code}/state"))
+
+
+# ---------- sign-in & trips ----------
+
+def test_needs_sign_in(server, world):
+    anon = TestClient(app)
+    assert anon.get(f"/api/t/{world['a']}/state").status_code == 401
+    assert anon.post("/api/trips", json={"name": "x", "play": False}).status_code == 401
+    assert anon.get("/api/me").status_code == 401
+
+
+def test_trip_info_and_unknown_code(world):
+    assert ok(world["bob"].get(f"/api/t/{world['a']}"))["name"] == "Trip A"
+    assert world["bob"].get("/api/t/nope0000/state").status_code == 404
+
+
+def test_creator_is_owner_and_player(world):
+    s = state(world["ann"], world["a"])
+    assert s["is_owner"] and s["is_admin"]
+    assert s["me"]["name"] == "Ann"
+    s = state(world["bob"], world["a"])
+    assert not s["is_admin"] and s["me"]["name"] == "Bob"
+    assert "admin" not in s
+
+
+def test_me_lists_only_own_trips(world):
+    codes = {t["code"] for t in ok(world["bob"].get("/api/me"))["trips"]}
+    assert world["a"] in codes and world["b"] not in codes
+
+
+def test_players_are_per_trip(world):
+    names = {p["name"] for p in state(world["cat"], world["b"])["players"]}
+    assert names == {"Cat", "Dan"}
+    # same name may exist in another trip, but not twice in one
+    eve = user(world["ann"], "eve")
+    ok(eve.post(f"/api/t/{world['b']}/join", json={"name": "Eve", "gender": "f"}))
+    assert eve.post(f"/api/t/{world['a']}/join", json={"name": "Bob", "gender": "f"}).status_code == 409
+    ok(world["cat"].delete(f"/api/t/{world['b']}/players/{state(eve, world['b'])['me']['id']}"))
+
+
+def test_join_twice_refused(world):
+    assert world["bob"].post(f"/api/t/{world['a']}/join", json={"name": "Bob2", "gender": "m"}).status_code == 409
+
+
+def test_trip_quota(server, made):
+    heavy = user(server, "heavy")
+    for i in range(5):
+        new_trip(made, heavy, f"q{i}", play=False)
+    assert heavy.post("/api/trips", json={"name": "q6", "play": False}).status_code == 409
+
+
+# ---------- admin rights ----------
+
+def test_player_is_not_admin(world):
+    a = world["a"]
+    assert world["bob"].post(f"/api/t/{a}/polls", json={"title": "x"}).status_code == 403
+    assert world["bob"].patch(f"/api/t/{a}", json={"name": "hacked"}).status_code == 403
+    assert world["bob"].post(f"/api/t/{a}/roles/reset").status_code == 403
+
+
+def test_owner_of_other_trip_is_not_admin_here(world):
+    assert world["cat"].post(f"/api/t/{world['a']}/polls", json={"title": "x"}).status_code == 403
+
+
+def test_claim_admin_refused_when_owned(world):
+    assert world["bob"].post(f"/api/t/{world['a']}/claim-admin", json={"key": "anything"}).status_code == 409
+
+
+def test_add_and_remove_admin(world):
+    a, bob_uid = world["a"], None
+    s = state(world["ann"], a)
+    bob_uid = next(p["user_id"] for p in s["admin"]["promotable"] if p["name"] == "Bob")
+    assert world["bob"].post(f"/api/t/{a}/admins", json={"user_id": bob_uid}).status_code == 403  # not owner
+    ok(world["ann"].post(f"/api/t/{a}/admins", json={"user_id": bob_uid}))
+    assert state(world["bob"], a)["is_admin"]
+    # Dan is not in trip A: can't be made admin of it
+    dan_uid = ok(world["dan"].get("/api/me"))["user"]["id"]
+    assert world["ann"].post(f"/api/t/{a}/admins", json={"user_id": dan_uid}).status_code == 404
+    ok(world["ann"].delete(f"/api/t/{a}/admins/{bob_uid}"))
+    assert not state(world["bob"], a)["is_admin"]
+
+
+# ---------- polls: flow + cross-trip ids ----------
+
+def make_open_poll(owner, code, title="where to eat"):
+    pid = ok(owner.post(f"/api/t/{code}/polls", json={"title": title}))["id"]
+    ok(owner.post(f"/api/t/{code}/polls/{pid}/options", json={"name": "A"}))
+    ok(owner.post(f"/api/t/{code}/polls/{pid}/options", json={"name": "B"}))
+    ok(owner.post(f"/api/t/{code}/polls/{pid}/open"))
+    return pid, [o["id"] for o in state(owner, code)["current"]["options"]]
+
+
+def test_poll_flow_and_isolation(world):
+    a, b = world["a"], world["b"]
+    pa, opts_a = make_open_poll(world["ann"], a)
+    pb, opts_b = make_open_poll(world["cat"], b)
+
+    # Cat (owner of B) can't touch A's poll / options through B's code, nor directly
+    for path in (f"/api/t/{b}/polls/{pa}/close", f"/api/t/{b}/polls/{pa}/open"):
+        assert world["cat"].post(path).status_code == 404
+    assert world["cat"].patch(f"/api/t/{b}/polls/{pa}", json={"title": "x"}).status_code == 404
+    assert world["cat"].patch(f"/api/t/{b}/options/{opts_a[0]}", json={"name": "x"}).status_code == 404
+    assert world["cat"].delete(f"/api/t/{b}/options/{opts_a[0]}").status_code == 404
+    assert world["cat"].post(f"/api/t/{b}/polls/{pa}/options", json={"name": "x"}).status_code == 404
+    assert world["cat"].get(f"/api/t/{b}/options/{opts_a[0]}/photo").status_code == 404
+    # Dan (player of B) can't vote an A option through B
+    assert world["dan"].post(f"/api/t/{b}/vote", json={"option_id": opts_a[0]}).status_code == 409
+    # Dan is not a player of A
+    assert world["dan"].post(f"/api/t/{a}/vote", json={"option_id": opts_a[0]}).status_code == 401
+
+    # B's state shows nothing of A
+    sb = state(world["cat"], b)
+    assert sb["current"]["id"] == pb and sb["current"]["title"] == "where to eat"
+    assert {o["id"] for o in sb["current"]["options"]} == set(opts_b)
+
+    # everyone in A votes -> A closes by itself, B stays open
+    ok(world["ann"].post(f"/api/t/{a}/vote", json={"option_id": opts_a[0]}))
+    ok(world["bob"].post(f"/api/t/{a}/vote", json={"option_id": opts_a[1]}))
+    sa = state(world["ann"], a)
+    assert sa["current"] is None and sa["history"][0]["id"] == pa
+    assert sa["history"][0]["reveal"]["total"] == 2
+    assert state(world["cat"], b)["current"]["status"] == "open"
+
+    ok(world["dan"].post(f"/api/t/{b}/vote", json={"option_id": opts_b[0]}))
+    ok(world["cat"].post(f"/api/t/{b}/vote", json={"option_id": opts_b[0]}))
+    ok(world["ann"].post(f"/api/t/{a}/polls/reset"))
+    assert state(world["cat"], b)["history"], "resetting A's polls must not touch B"
+
+
+# ---------- bill: flow + cross-trip ids ----------
+
+def ids(c, code):
+    return {p["name"]: p["id"] for p in state(c, code)["players"]}
+
+
+def test_bill_flow_and_isolation(world):
+    a, b = world["a"], world["b"]
+    pa, pb = ids(world["ann"], a), ids(world["cat"], b)
+
+    # payer or sharer from another trip is refused
+    bad = {"title": "x", "amount": 1000, "payer_id": pb["Dan"], "mode": "equal", "shares": {pa["Ann"]: 1}}
+    assert world["ann"].post(f"/api/t/{a}/expenses", json=bad).status_code == 400
+    bad = {"title": "x", "amount": 1000, "payer_id": pa["Ann"], "mode": "equal", "shares": {pb["Dan"]: 1}}
+    assert world["ann"].post(f"/api/t/{a}/expenses", json=bad).status_code == 400
+
+    exp = {"title": "dinner", "amount": 1001, "payer_id": pa["Ann"], "mode": "equal",
+           "shares": {pa["Ann"]: 1, pa["Bob"]: 1}}
+    eid = ok(world["bob"].post(f"/api/t/{a}/expenses", json=exp))["id"]
+
+    # B can't see, edit, delete or read the receipt of A's expense
+    assert ok(world["cat"].get(f"/api/t/{b}/bill"))["expenses"] == []
+    assert world["cat"].put(f"/api/t/{b}/expenses/{eid}", json=exp).status_code == 404
+    assert world["cat"].delete(f"/api/t/{b}/expenses/{eid}").status_code == 404
+    assert world["cat"].get(f"/api/t/{b}/expenses/{eid}/receipt").status_code == 404
+    # not in trip A at all
+    assert world["dan"].get(f"/api/t/{a}/bill").status_code == 401
+
+    bill = ok(world["ann"].get(f"/api/t/{a}/bill"))
+    assert bill["total"] == 1001
+    ok(world["ann"].post(f"/api/t/{a}/bill/confirm", json={"on": True}))
+    ok(world["bob"].post(f"/api/t/{a}/bill/confirm", json={"on": True}))
+    bill = ok(world["ann"].get(f"/api/t/{a}/bill"))
+    assert bill["all_confirmed"]
+    [tr] = bill["transfers"]
+    assert tr["from"] == pa["Bob"] and tr["to"] == pa["Ann"]
+
+    # only the receiver marks it paid; a payment between B's players can't be written into A
+    pay = {"from_id": tr["from"], "to_id": tr["to"], "amount": tr["amount"], "on": True}
+    assert world["bob"].post(f"/api/t/{a}/bill/paid", json=pay).status_code == 403
+    cross = {"from_id": pb["Dan"], "to_id": pb["Cat"], "amount": 1, "on": True}
+    assert world["ann"].post(f"/api/t/{a}/bill/paid", json=cross).status_code == 400
+    ok(world["ann"].post(f"/api/t/{a}/bill/paid", json=pay))
+    assert ok(world["ann"].get(f"/api/t/{a}/bill"))["transfers"][0]["paid"]
+
+    ok(world["ann"].post(f"/api/t/{a}/bill/reset"))
+    assert ok(world["ann"].get(f"/api/t/{a}/bill"))["expenses"] == []
+
+
+# ---------- roles ----------
+
+def test_roles_are_per_trip(world):
+    a, b = world["a"], world["b"]
+    ok(world["ann"].patch(f"/api/t/{a}/roles/doctor", json={"enabled": True, "count": 3}))
+    ra = {r["id"]: r for r in state(world["ann"], a)["roles"]}
+    rb = {r["id"]: r for r in state(world["cat"], b)["roles"]}
+    assert ra["doctor"]["enabled"] and ra["doctor"]["count"] == 3
+    assert not rb["doctor"]["enabled"]
+
+
+def test_kick_player_of_other_trip(world):
+    dan_id = state(world["dan"], world["b"])["me"]["id"]
+    assert world["ann"].delete(f"/api/t/{world['a']}/players/{dan_id}").status_code == 404
+    assert state(world["dan"], world["b"])["me"] is not None
+
+
+def test_delete_trip_owner_only(server, made):
+    own, other = user(server, "own"), user(server, "other")
+    code = ok(own.post("/api/trips", json={"name": "tmp", "play": True, "player_name": "O", "gender": "m"}))["code"]
+    ok(other.post(f"/api/t/{code}/join", json={"name": "P", "gender": "f"}))
+    assert other.request("DELETE", f"/api/t/{code}", json={"confirm": code}).status_code == 403
+    assert own.request("DELETE", f"/api/t/{code}", json={"confirm": "wrong"}).status_code == 400
+    ok(own.request("DELETE", f"/api/t/{code}", json={"confirm": code}))
+    assert own.get(f"/api/t/{code}").status_code == 404

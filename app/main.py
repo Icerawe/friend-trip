@@ -5,22 +5,31 @@ Behaviour reference: docs/ui/v0-draft.html (draft) + CHANGELOG.md, with docs/spe
 - the admin runs one poll ("เรื่อง") at a time: draft -> open -> closed
 - a poll closes and shows its result by itself once every player has voted
 - role scores are re-drawn every day (Asia/Bangkok) in -N..+N; a vote keeps the score of the day it was cast
-- a returning player just picks their own name
+
+Multi-trip (docs/spec/multi-trip.md): anyone signed in with LINE (LIFF) can create a trip and becomes its owner.
+Friends open /t/{code}. Every trip endpoint lives under /api/t/{code} and goes through open_trip(), which
+resolves the trip, the signed-in user, their player in this trip and whether they are an admin of it.
+Every query below filters on that trip's id; composite FKs in schema.sql stop cross-trip rows as a second line.
 
 Visibility rule (CHANGELOG 1.2): other players' roles and votes never leave the
-server before they are revealed, so /api/state only sends what the caller may see.
+server before they are revealed, so the state endpoint only sends what the caller may see.
 """
 
+import hashlib
 import json
 import os
 import secrets
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import sql
@@ -33,7 +42,14 @@ from app import storage
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")  # local dev; on Render the env vars are already set (not overridden)
-COOKIE = "tv_token"
+
+SESSION_COOKIE = "ft_session"
+SESSION_DAYS = 90
+LINE_CHANNEL_ID = os.environ.get("LINE_CHANNEL_ID", "")
+LIFF_ID = os.environ.get("LIFF_ID", "")
+# Local dev / tests only: sign in by name without LINE. Never set this on Render.
+DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
+
 # Role presets by trip size: enabled roles, one slot each. "all" = every role at its roles.json count.
 PRESET5 = ["guide", "loan", "rider", "photo", "foodie"]
 PRESETS = {"p5": PRESET5, "p10": PRESET5 + ["doctor", "house", "dj", "diplomat", "beggar"]}
@@ -43,6 +59,9 @@ PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
 HISTORY_LIMIT = 20
 PIN_MAX_FAILS, PIN_LOCK_MINUTES = 5, 5
+MAX_TRIPS_PER_USER = 5  # trips a user may own at once
+CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # no 0/o, 1/l/i: easy to read out loud
+CODE_LEN = 8
 
 
 def conninfo() -> str:
@@ -75,29 +94,42 @@ pool = ConnectionPool(
 )
 
 
+def roles_json() -> list[dict]:
+    return json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]
+
+
+def sync_roles(cur, tid: int | None = None) -> None:
+    """Add roles.json roles a trip doesn't have yet, and keep display order in step with roles.json.
+    Admin edits (count, on/off, fixed score) are kept. tid=None: every trip."""
+    for i, r in enumerate(roles_json()):
+        cur.execute(
+            """INSERT INTO roles (trip_id, id, name_m, name_f, count, enabled, duty, sort, fixed_score)
+               SELECT t.id, %s, %s, %s, %s, %s, %s, %s, %s FROM trips t WHERE %s::int IS NULL OR t.id = %s
+               ON CONFLICT (trip_id, id) DO UPDATE SET sort = EXCLUDED.sort,
+                   fixed_score = COALESCE(roles.fixed_score, EXCLUDED.fixed_score)""",
+            (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i, r.get("score", 0),
+             tid, tid),
+        )
+
+
 def migrate() -> None:
     with pool.connection() as c:
         c.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(SCHEMA)))
         _configure(c)
+        legacy = c.execute(
+            """SELECT EXISTS (SELECT 1 FROM information_schema.tables
+                              WHERE table_schema = %s AND table_name = 'room') AS x""", (SCHEMA,)
+        ).fetchone()["x"]
+        if legacy:  # single-room schema: copy it into a new schema with scripts/migrate_multitrip.py instead
+            raise RuntimeError(f"DB_SCHEMA={SCHEMA} holds the old single-room tables; point DB_SCHEMA at a new schema")
         c.execute((ROOT / "app" / "schema.sql").read_text())
-        roles = json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]
-        fresh = c.execute("SELECT NOT EXISTS (SELECT 1 FROM roles) AS x").fetchone()["x"]
-        for i, r in enumerate(roles):
-            c.execute(
-                """INSERT INTO roles (id, name_m, name_f, count, enabled, duty, sort, fixed_score)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (id) DO UPDATE SET sort = EXCLUDED.sort,  -- display order follows roles.json
-                       fixed_score = COALESCE(roles.fixed_score, EXCLUDED.fixed_score)  -- keep admin edits""",
-                (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i, r.get("score", 0)),
-            )
         with c.cursor() as cur:
-            if fresh:
-                apply_preset(cur, DEFAULT_PRESET)
-            # Polls left by the older admin-driven reveal flow, or that were complete before auto-close existed.
+            sync_roles(cur)
+            # Polls that were complete before auto-close existed.
             cur.execute("UPDATE polls SET status = 'closed' WHERE status = 'reveal'")
-            cur.execute("SELECT id FROM polls WHERE status = 'open'")
+            cur.execute("SELECT id, trip_id FROM polls WHERE status = 'open'")
             for p in cur.fetchall():
-                finish_if_complete(cur, p["id"])
+                finish_if_complete(cur, p["trip_id"], p["id"])
 
 
 @asynccontextmanager
@@ -117,37 +149,85 @@ def err(status: int, msg: str) -> HTTPException:
     return HTTPException(status, msg)
 
 
-def is_admin(key: str) -> bool:
-    real = os.environ.get("ADMIN_KEY", "")
-    return bool(real) and secrets.compare_digest(key.encode(), real.encode())
+def hash_token(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
 
 
-def require_admin(x_admin_key: str = Header("")) -> None:
-    if not is_admin(x_admin_key):
-        raise err(401, "รหัสแอดมินไม่ถูกต้อง")
-
-
-def find_me(cur, token: str | None):
-    try:
-        tok = uuid.UUID(token or "")
-    except ValueError:
+def session_user(cur, token: str | None) -> dict | None:
+    if not token:
         return None
-    cur.execute("SELECT * FROM players WHERE token = %s", (tok,))
+    cur.execute(
+        """SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = %s AND s.expires_at > now()""",
+        (hash_token(token),),
+    )
     return cur.fetchone()
 
 
-def lock(cur, mode: str = "UPDATE") -> dict:
-    """Global lock on the settings row: joins, role edits and poll transitions run one at a time."""
-    cur.execute(f"SELECT * FROM room WHERE id = 1 FOR {mode}")
-    return cur.fetchone()
+def need_user(cur, token: str | None) -> dict:
+    user = session_user(cur, token)
+    if not user:
+        raise err(401, "ต้องเข้าสู่ระบบด้วย LINE ก่อน")
+    return user
 
 
-def free_slots(cur) -> list[str]:
+@dataclass
+class Ctx:
+    trip: dict
+    user: dict
+    me: dict | None  # this user's player in this trip
+    admin: bool
+    owner: bool
+
+    @property
+    def tid(self) -> int:
+        return self.trip["id"]
+
+
+class TripReq:
+    """Path code + session cookie of a /api/t/{code} request. Resolved inside the endpoint's transaction."""
+
+    def __init__(self, code: str, ft_session: str | None = Cookie(None)):
+        self.code = code
+        self.session = ft_session
+
+
+def open_trip(cur, r: TripReq, lock: bool = False) -> Ctx:
+    """Resolve the trip and the caller. lock=True takes the trip row lock: joins, role edits,
+    poll transitions and bill changes inside one trip run one at a time (other trips are not blocked)."""
+    user = need_user(cur, r.session)
+    cur.execute(
+        f"SELECT * FROM trips WHERE code = %s AND archived_at IS NULL{' FOR UPDATE' if lock else ''}",
+        (r.code,),
+    )
+    trip = cur.fetchone()
+    if not trip:
+        raise err(404, "ไม่มีทริปนี้ ลองเช็กลิงก์อีกที")
+    cur.execute("SELECT * FROM players WHERE trip_id = %s AND user_id = %s", (trip["id"], user["id"]))
+    me = cur.fetchone()
+    cur.execute("SELECT role FROM trip_admins WHERE trip_id = %s AND user_id = %s", (trip["id"], user["id"]))
+    adm = cur.fetchone()
+    return Ctx(trip, user, me, bool(adm), bool(adm and adm["role"] == "owner"))
+
+
+def need_player(ctx: Ctx) -> dict:
+    if not ctx.me:
+        raise err(401, "ยังไม่ได้เข้าทริปนี้")
+    return ctx.me
+
+
+def need_admin(ctx: Ctx) -> None:
+    if not ctx.admin:
+        raise err(403, "เฉพาะแอดมินของทริปนี้")
+
+
+def free_slots(cur, tid: int) -> list[str]:
     """One entry per undrawn slot of each enabled role (CHANGELOG rule 2)."""
     cur.execute(
         """SELECT r.id, r.count - count(p.id) AS free
-           FROM roles r LEFT JOIN players p ON p.role_id = r.id
-           WHERE r.enabled GROUP BY r.id, r.sort ORDER BY r.sort"""
+           FROM roles r LEFT JOIN players p ON p.trip_id = r.trip_id AND p.role_id = r.id
+           WHERE r.trip_id = %s AND r.enabled GROUP BY r.trip_id, r.id ORDER BY r.sort""",
+        (tid,),
     )
     return [row["id"] for row in cur.fetchall() for _ in range(max(0, row["free"]))]
 
@@ -155,70 +235,83 @@ def free_slots(cur) -> list[str]:
 TODAY = "(now() AT TIME ZONE 'Asia/Bangkok')::date"
 
 
-def today_scores(cur) -> tuple[str, dict[str, int]]:
+def today_scores(cur, trip: dict) -> tuple[str, dict[str, int]]:
     """Score per role for today: the admin's fixed scores, or (random mode) today's draw."""
-    cur.execute(f"SELECT score_mode, {TODAY} AS day FROM room WHERE id = 1")
-    room = cur.fetchone()
-    if room["score_mode"] == "fixed":
-        cur.execute("SELECT id, fixed_score FROM roles")
-        return room["day"].isoformat(), {r["id"]: r["fixed_score"] or 0 for r in cur.fetchall()}
-    return drawn_scores(cur)
+    if trip["score_mode"] == "fixed":
+        cur.execute(f"SELECT {TODAY} AS day")
+        day = cur.fetchone()["day"]
+        cur.execute("SELECT id, fixed_score FROM roles WHERE trip_id = %s", (trip["id"],))
+        return day.isoformat(), {r["id"]: r["fixed_score"] or 0 for r in cur.fetchall()}
+    return drawn_scores(cur, trip)
 
 
-def drawn_scores(cur) -> tuple[str, dict[str, int]]:
+def drawn_scores(cur, trip: dict) -> tuple[str, dict[str, int]]:
     """Today's random score per role, set on the first request of the day.
 
     New numbers are drawn only when no poll is open; while one is open, the previous
     day's scores carry over so a vote never changes weight halfway through.
     """
-    cur.execute(f"SELECT EXISTS (SELECT 1 FROM daily_scores WHERE day = {TODAY}) AS x")
+    tid = trip["id"]
+    cur.execute(f"SELECT EXISTS (SELECT 1 FROM daily_scores WHERE trip_id = %s AND day = {TODAY}) AS x", (tid,))
     if not cur.fetchone()["x"]:
-        cur.execute("SELECT max(day) AS d FROM daily_scores")
+        cur.execute("SELECT max(day) AS d FROM daily_scores WHERE trip_id = %s", (tid,))
         last = cur.fetchone()["d"]
-        cur.execute("SELECT EXISTS (SELECT 1 FROM polls WHERE status = 'open') AS x")
+        cur.execute("SELECT EXISTS (SELECT 1 FROM polls WHERE trip_id = %s AND status = 'open') AS x", (tid,))
         if cur.fetchone()["x"] and last:
             cur.execute(
-                f"""INSERT INTO daily_scores (day, role_id, score)
-                    SELECT {TODAY}, role_id, score FROM daily_scores WHERE day = %s
+                f"""INSERT INTO daily_scores (trip_id, day, role_id, score)
+                    SELECT trip_id, {TODAY}, role_id, score FROM daily_scores WHERE trip_id = %s AND day = %s
                     ON CONFLICT DO NOTHING""",
-                (last,),
+                (tid, last),
             )
         # first day ever, a carried-over set missing a role, or nothing open: draw in lo..N, lo = -N + N/2
         cur.execute(
-            f"""INSERT INTO daily_scores (day, role_id, score)
-                SELECT {TODAY}, r.id,
-                       floor(random() * (2 * m.score_range - m.score_range / 2 + 1))::int
-                       - m.score_range + m.score_range / 2
-                FROM roles r CROSS JOIN room m WHERE m.id = 1
-                ON CONFLICT DO NOTHING"""
+            f"""INSERT INTO daily_scores (trip_id, day, role_id, score)
+                SELECT r.trip_id, {TODAY}, r.id,
+                       floor(random() * (2 * t.score_range - t.score_range / 2 + 1))::int
+                       - t.score_range + t.score_range / 2
+                FROM roles r JOIN trips t ON t.id = r.trip_id WHERE r.trip_id = %s
+                ON CONFLICT DO NOTHING""",
+            (tid,),
         )
     cur.execute(f"SELECT {TODAY} AS day")
     day = cur.fetchone()["day"]
-    cur.execute("SELECT role_id, score FROM daily_scores WHERE day = %s", (day,))
+    cur.execute("SELECT role_id, score FROM daily_scores WHERE trip_id = %s AND day = %s", (tid, day))
     return day.isoformat(), {r["role_id"]: r["score"] for r in cur.fetchall()}
 
 
-def held_roles(cur) -> set[str]:
-    return set(holders(cur))
-
-
-def holders(cur) -> dict[str, int]:
+def holders(cur, tid: int) -> dict[str, int]:
     """How many players hold each role (roles nobody holds are absent)."""
-    cur.execute("SELECT role_id, count(*) AS n FROM players GROUP BY role_id")
+    cur.execute("SELECT role_id, count(*) AS n FROM players WHERE trip_id = %s GROUP BY role_id", (tid,))
     return {r["role_id"]: r["n"] for r in cur.fetchall()}
 
 
-def active_poll(cur) -> dict | None:
-    cur.execute("SELECT * FROM polls WHERE status <> 'closed'")
+def active_poll(cur, tid: int) -> dict | None:
+    cur.execute("SELECT * FROM polls WHERE trip_id = %s AND status <> 'closed'", (tid,))
     return cur.fetchone()
 
 
-def get_poll(cur, pid: int) -> dict:
-    cur.execute("SELECT * FROM polls WHERE id = %s", (pid,))
+def poll_is_open(cur, tid: int) -> bool:
+    return (active_poll(cur, tid) or {}).get("status") == "open"
+
+
+def get_poll(cur, tid: int, pid: int) -> dict:
+    cur.execute("SELECT * FROM polls WHERE id = %s AND trip_id = %s", (pid, tid))
     poll = cur.fetchone()
     if not poll:
         raise err(404, "ไม่มีเรื่องนี้")
     return poll
+
+
+def get_option(cur, tid: int, oid: int) -> dict:
+    cur.execute(
+        "SELECT o.* FROM options o JOIN polls p ON p.id = o.poll_id WHERE o.id = %s AND p.trip_id = %s",
+        (oid, tid),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise err(404, "ไม่มีตัวเลือกนี้")
+    return row
 
 
 def vote_count(cur, pid: int) -> int:
@@ -232,53 +325,237 @@ def options_editable(cur, poll: dict) -> None:
         raise err(409, "มีคนโหวตแล้ว เพิ่มหรือลบตัวเลือกไม่ได้")
 
 
-def finish_poll(cur, pid: int) -> None:
+def finish_poll(cur, tid: int, pid: int) -> None:
     """Close an open poll and fix its result: shuffled card order, tie-break seed, unused role slots."""
     cur.execute("SELECT id FROM votes WHERE poll_id = %s", (pid,))
     order = [v["id"] for v in cur.fetchall()]
     secrets.SystemRandom().shuffle(order)
     cur.execute(
         """UPDATE polls SET status = 'closed', reveal_order = %s, tie_seed = %s, leftover = %s
-           WHERE id = %s AND status = 'open'""",
-        (order, secrets.randbelow(1000), free_slots(cur), pid),
+           WHERE id = %s AND trip_id = %s AND status = 'open'""",
+        (order, secrets.randbelow(1000), free_slots(cur, tid), pid, tid),
     )
 
 
-def finish_if_complete(cur, pid: int) -> None:
-    """Everyone in the room has voted (and there are at least 2 players) -> close and show the result."""
+def finish_if_complete(cur, tid: int, pid: int) -> None:
+    """Everyone in the trip has voted (and there are at least 2 players) -> close and show the result."""
     cur.execute(
         """SELECT count(*) AS players, count(v.id) AS voted FROM players p
-           LEFT JOIN votes v ON v.player_id = p.id AND v.poll_id = %s""",
-        (pid,),
+           LEFT JOIN votes v ON v.player_id = p.id AND v.poll_id = %s
+           WHERE p.trip_id = %s""",
+        (pid, tid),
     )
     row = cur.fetchone()
     if row["players"] >= 2 and row["voted"] == row["players"]:
-        finish_poll(cur, pid)
+        finish_poll(cur, tid, pid)
 
 
-def set_cookie(request: Request, response: Response, token) -> None:
-    response.set_cookie(
-        COOKIE, str(token), max_age=60 * 60 * 24 * 90, httponly=True, samesite="lax",
-        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
+def secure(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def new_code(cur) -> str:
+    while True:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
+        cur.execute("SELECT 1 FROM trips WHERE code = %s", (code,))
+        if not cur.fetchone():
+            return code
+
+
+def add_player(cur, tid: int, user_id, name: str, gender: str) -> dict:
+    """Draw a free role slot. Caller holds the trip lock, so two people can't draw the same last slot."""
+    name = name.strip()
+    if not name:
+        raise err(422, "ใส่ชื่อเล่นก่อนนะ")
+    cur.execute("SELECT 1 FROM players WHERE trip_id = %s AND name = %s", (tid, name))
+    if cur.fetchone():
+        raise err(409, "ชื่อนี้มีคนใช้แล้วในทริปนี้ ลองชื่ออื่น")
+    slots = free_slots(cur, tid)
+    if not slots:
+        raise err(409, "ไม่มีบทบาทเหลือแล้ว ให้แอดมินเพิ่มช่องก่อน")
+    cur.execute(
+        "INSERT INTO players (trip_id, user_id, name, gender, role_id) VALUES (%s,%s,%s,%s,%s) RETURNING *",
+        (tid, user_id, name, gender, secrets.choice(slots)),
     )
+    return cur.fetchone()
 
 
-# ---------- public ----------
+# ---------- sign-in (LINE LIFF) ----------
 
-@app.get("/api/state")
-def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
-    admin = is_admin(x_admin_key)
+def verify_line_id_token(id_token: str) -> dict:
+    """Ask LINE to check the LIFF ID token (signature, expiry, audience = our channel). Returns its claims."""
+    if not LINE_CHANNEL_ID:
+        raise err(503, "ยังไม่ได้ตั้งค่า LINE_CHANNEL_ID")
+    data = urllib.parse.urlencode({"id_token": id_token, "client_id": LINE_CHANNEL_ID}).encode()
+    try:
+        with urllib.request.urlopen("https://api.line.me/oauth2/v2.1/verify", data=data, timeout=10) as resp:
+            claims = json.load(resp)
+    except urllib.error.HTTPError:
+        raise err(401, "LINE ยืนยันตัวตนไม่ผ่าน ลองเปิดใหม่อีกครั้ง")
+    except urllib.error.URLError:
+        raise err(502, "ติดต่อ LINE ไม่ได้ ลองใหม่อีกครั้ง")
+    if claims.get("aud") != LINE_CHANNEL_ID or not claims.get("sub"):
+        raise err(401, "LINE ยืนยันตัวตนไม่ผ่าน")
+    return claims
+
+
+def start_session(cur, request: Request, response: Response, line_sub: str, name: str, picture: str | None) -> dict:
+    cur.execute(
+        """INSERT INTO users (line_user_id, display_name, picture_url) VALUES (%s, %s, %s)
+           ON CONFLICT (line_user_id) DO UPDATE SET display_name = EXCLUDED.display_name,
+               picture_url = EXCLUDED.picture_url, last_seen_at = now()
+           RETURNING *""",
+        (line_sub, name[:60] or "LINE user", picture),
+    )
+    user = cur.fetchone()
+    token = secrets.token_urlsafe(32)
+    cur.execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, now() + make_interval(days => %s))",
+        (hash_token(token), user["id"], SESSION_DAYS),
+    )
+    cur.execute("DELETE FROM sessions WHERE user_id = %s AND expires_at < now()", (user["id"],))
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=60 * 60 * 24 * SESSION_DAYS, httponly=True, samesite="lax",
+        secure=secure(request),
+    )
+    return user
+
+
+def user_out(u: dict) -> dict:
+    return {"id": str(u["id"]), "name": u["display_name"], "picture": u["picture_url"]}
+
+
+@app.get("/api/config")
+def config():
+    return {"liff_id": LIFF_ID, "dev_login": DEV_LOGIN}
+
+
+class LineIn(BaseModel):
+    id_token: str = Field(min_length=10, max_length=4096)
+
+
+@app.post("/api/auth/line")
+def auth_line(body: LineIn, request: Request, response: Response):
+    claims = verify_line_id_token(body.id_token)
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT score_range, score_mode FROM room WHERE id = 1")
-        room = cur.fetchone()
-        score_day, scores = today_scores(cur)
-        cur.execute("SELECT * FROM roles ORDER BY sort")
+        user = start_session(cur, request, response, claims["sub"], claims.get("name", ""), claims.get("picture"))
+    return {"ok": True, "user": user_out(user)}
+
+
+class DevIn(BaseModel):
+    name: str = Field(min_length=1, max_length=30)
+
+
+@app.post("/api/auth/dev")
+def auth_dev(body: DevIn, request: Request, response: Response):
+    """Local dev / tests only (DEV_LOGIN=1): a fake LINE account per name."""
+    if not DEV_LOGIN:
+        raise err(404, "Not Found")
+    with pool.connection() as c, c.cursor() as cur:
+        user = start_session(cur, request, response, f"dev:{body.name}", body.name, None)
+    return {"ok": True, "user": user_out(user)}
+
+
+@app.post("/api/auth/logout")
+def logout(response: Response, ft_session: str | None = Cookie(None)):
+    if ft_session:
+        with pool.connection() as c:
+            c.execute("DELETE FROM sessions WHERE token_hash = %s", (hash_token(ft_session),))
+    response.delete_cookie(SESSION_COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(ft_session: str | None = Cookie(None)):
+    """The signed-in user and every trip they play in or run."""
+    with pool.connection() as c, c.cursor() as cur:
+        user = need_user(cur, ft_session)
+        cur.execute(
+            """SELECT t.code, t.name, t.created_at, a.role AS admin_role, p.name AS player_name
+               FROM trips t
+               LEFT JOIN trip_admins a ON a.trip_id = t.id AND a.user_id = %(u)s
+               LEFT JOIN players p ON p.trip_id = t.id AND p.user_id = %(u)s
+               WHERE t.archived_at IS NULL AND (a.user_id IS NOT NULL OR p.id IS NOT NULL)
+               ORDER BY t.created_at DESC""",
+            {"u": user["id"]},
+        )
+        trips = cur.fetchall()
+    return {
+        "user": user_out(user),
+        "trips": [{"code": t["code"], "name": t["name"], "admin": t["admin_role"], "player": t["player_name"]}
+                  for t in trips],
+    }
+
+
+# ---------- trips ----------
+
+class TripIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    play: bool = True                                  # the creator joins as a player too
+    player_name: str | None = Field(None, max_length=12)
+    gender: str | None = Field(None, pattern="^[mf]$")
+
+
+@app.post("/api/trips")
+def create_trip(body: TripIn, ft_session: str | None = Cookie(None)):
+    with pool.connection() as c, c.cursor() as cur:
+        user = need_user(cur, ft_session)
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('trips:' || %s))", (str(user["id"]),))  # quota race
+        cur.execute(
+            """SELECT count(*) AS n FROM trip_admins a JOIN trips t ON t.id = a.trip_id
+               WHERE a.user_id = %s AND a.role = 'owner' AND t.archived_at IS NULL""",
+            (user["id"],),
+        )
+        if cur.fetchone()["n"] >= MAX_TRIPS_PER_USER:
+            raise err(409, f"สร้างทริปได้สูงสุด {MAX_TRIPS_PER_USER} ทริป ลบทริปเก่าก่อน")
+        if body.play and not (body.player_name and body.gender):
+            raise err(422, "ใส่ชื่อเล่นและเพศของคุณ หรือเลือกไม่ร่วมเล่น")
+        code = new_code(cur)
+        cur.execute("INSERT INTO trips (code, name, created_by) VALUES (%s, %s, %s) RETURNING id",
+                    (code, body.name.strip(), user["id"]))
+        tid = cur.fetchone()["id"]
+        cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')", (tid, user["id"]))
+        sync_roles(cur, tid)
+        apply_preset(cur, tid, DEFAULT_PRESET)
+        if body.play:
+            add_player(cur, tid, user["id"], body.player_name, body.gender)
+    return {"ok": True, "code": code}
+
+
+t = APIRouter(prefix="/api/t/{code}")
+
+
+@t.get("")
+def trip_info(code: str):
+    """Is this a live trip? Name only: the landing page shows it before sign-in."""
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute("SELECT name FROM trips WHERE code = %s AND archived_at IS NULL", (code,))
+        row = cur.fetchone()
+    if not row:
+        raise err(404, "ไม่มีทริปนี้ ลองเช็กลิงก์อีกที")
+    return {"code": code, "name": row["name"]}
+
+
+# ---------- trip: public (signed-in) ----------
+
+@t.get("/state")
+def state(r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        tid, admin, me = ctx.tid, ctx.admin, ctx.me
+        score_day, scores = today_scores(cur, ctx.trip)
+        cur.execute("SELECT * FROM roles WHERE trip_id = %s ORDER BY sort", (tid,))
         roles = cur.fetchall()
-        cur.execute("SELECT id, token, name, gender, role_id, flipped FROM players ORDER BY created_at")
+        cur.execute(
+            """SELECT id, user_id, name, gender, role_id, flipped, pin IS NOT NULL AS has_pin
+               FROM players WHERE trip_id = %s ORDER BY created_at""",
+            (tid,),
+        )
         players = cur.fetchall()
-        slots = free_slots(cur)
-        current = active_poll(cur)
-        cur.execute("SELECT * FROM polls WHERE status = 'closed' ORDER BY id DESC LIMIT %s", (HISTORY_LIMIT,))
+        slots = free_slots(cur, tid)
+        current = active_poll(cur, tid)
+        cur.execute("SELECT * FROM polls WHERE trip_id = %s AND status = 'closed' ORDER BY id DESC LIMIT %s",
+                    (tid, HISTORY_LIMIT))
         closed = cur.fetchall()
         ids = [p["id"] for p in closed] + ([current["id"]] if current else [])
         cur.execute(
@@ -293,9 +570,17 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
         votes = {i: [] for i in ids}
         for v in cur.fetchall():
             votes[v["poll_id"]].append(v)
+        admins = []
+        if admin:
+            cur.execute(
+                """SELECT a.user_id, a.role, u.display_name FROM trip_admins a JOIN users u ON u.id = a.user_id
+                   WHERE a.trip_id = %s ORDER BY a.added_at""",
+                (tid,),
+            )
+            admins = cur.fetchall()
 
-    me = next((p for p in players if tv_token and str(p["token"]) == tv_token), None)
     needed = {me["role_id"]} if me else set()
+    photo_base = f"/api/t/{ctx.trip['code']}/options"
 
     def poll_out(p: dict | None) -> dict | None:
         if not p:
@@ -308,7 +593,7 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
             "id": p["id"], "title": p["title"], "status": p["status"],
             "options": [
                 {"id": o["id"], "name": o["name"],
-                 "photo": f"/api/options/{o['id']}/photo?v={o['photo_rev']}" if o["has_photo"] else None}
+                 "photo": f"{photo_base}/{o['id']}/photo?v={o['photo_rev']}" if o["has_photo"] else None}
                 for o in options[p["id"]]
             ],
             "voted": [str(v["player_id"]) for v in vs if v["player_id"]],
@@ -336,9 +621,13 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
 
     cur_out, hist_out = poll_out(current), [poll_out(p) for p in closed]
     out = {
+        "trip": {"code": ctx.trip["code"], "name": ctx.trip["name"]},
+        "user": user_out(ctx.user),
+        "is_admin": admin,
+        "is_owner": ctx.owner,
         "score_day": score_day,
-        "score_range": room["score_range"],
-        "score_mode": room["score_mode"],
+        "score_range": ctx.trip["score_range"],
+        "score_mode": ctx.trip["score_mode"],
         "free_slots": len(slots),
         "roles": [
             {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty", "fixed_score")},
@@ -346,7 +635,9 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
             for r in roles
             if admin or (r["enabled"] and r["count"] > 0) or r["id"] in needed
         ],
-        "players": [{"id": str(p["id"]), "name": p["name"]} for p in players],
+        # claimable: migrated players with no LINE account yet; the caller may take one over with its old PIN
+        "players": [{"id": str(p["id"]), "name": p["name"],
+                     "claimable": not me and p["user_id"] is None and p["has_pin"]} for p in players],
         "me": me and {
             "id": str(me["id"]), "name": me["name"], "gender": me["gender"],
             "role_id": me["role_id"], "flipped": me["flipped"],
@@ -355,59 +646,56 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
         "history": hist_out,
     }
     if admin:
-        out["admin"] = {"held": sorted({p["role_id"] for p in players})}
+        out["admin"] = {
+            "held": sorted({p["role_id"] for p in players}),
+            "admins": [{"user_id": str(a["user_id"]), "role": a["role"], "name": a["display_name"]} for a in admins],
+            # players signed in with LINE who aren't admins yet: candidates for "make admin"
+            "promotable": [{"user_id": str(p["user_id"]), "name": p["name"]} for p in players
+                           if p["user_id"] and p["user_id"] not in {a["user_id"] for a in admins}],
+        }
     return out
 
 
 class JoinIn(BaseModel):
     name: str = Field(min_length=1, max_length=12)
     gender: str = Field(pattern="^[mf]$")
-    pin: int = Field(ge=0, le=99)
 
 
-@app.post("/api/join")
-def join(body: JoinIn, request: Request, response: Response):
-    name = body.name.strip()
-    if not name:
-        raise err(422, "ใส่ชื่อเล่นก่อนนะ")
+@t.post("/join")
+def join(body: JoinIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)  # two people can't draw the same last slot
-        cur.execute("SELECT count(*) AS n, coalesce(bool_or(name = %s), false) AS taken FROM players", (name,))
-        row = cur.fetchone()
-        if row["taken"]:
-            raise err(409, "ชื่อนี้มีคนใช้แล้ว ถ้าเป็นคุณให้กดเลือกชื่อด้านล่าง")
-        slots = free_slots(cur)
-        if not slots:
-            raise err(409, "ไม่มีบทบาทเหลือแล้ว")
-        cur.execute(
-            "INSERT INTO players (name, gender, role_id, pin) VALUES (%s,%s,%s,%s) RETURNING token",
-            (name, body.gender, secrets.choice(slots), body.pin),
-        )
-        token = cur.fetchone()["token"]
-    set_cookie(request, response, token)
+        ctx = open_trip(cur, r, lock=True)
+        if ctx.me:
+            raise err(409, "คุณอยู่ในทริปนี้แล้ว")
+        add_player(cur, ctx.tid, ctx.user["id"], body.name, body.gender)
     return {"ok": True}
 
 
-class LoginIn(BaseModel):
+class ClaimIn(BaseModel):
     player_id: uuid.UUID
     pin: int = Field(ge=0, le=99)
 
 
-@app.post("/api/login")
-def login(body: LoginIn, request: Request, response: Response):
-    """Returning player picks their name and enters their PIN. Too many wrong PINs lock the name for a while."""
+@t.post("/claim")
+def claim(body: ClaimIn, r: TripReq = Depends()):
+    """A player from before LINE sign-in takes over their old name with its PIN (once). Too many wrong PINs
+    lock the name for a while."""
     with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        if ctx.me:
+            raise err(409, "บัญชี LINE นี้มีชื่อในทริปนี้แล้ว")
         cur.execute(
-            "SELECT token, pin, pin_locked_until > now() AS locked FROM players WHERE id = %s FOR UPDATE",
-            (body.player_id,),
+            """SELECT pin, user_id, pin_locked_until > now() AS locked FROM players
+               WHERE id = %s AND trip_id = %s FOR UPDATE""",
+            (body.player_id, ctx.tid),
         )
         row = cur.fetchone()
         if not row:
             raise err(404, "ไม่มีชื่อนี้แล้ว")
+        if row["user_id"] is not None or row["pin"] is None:
+            raise err(409, "ชื่อนี้ผูกกับบัญชี LINE แล้ว")
         if row["locked"]:
             raise err(429, f"ใส่ PIN ผิดหลายครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
-        if row["pin"] is None:
-            raise err(409, "ชื่อนี้ยังไม่มี PIN ให้แอดมินลบชื่อออก แล้วเข้าห้องใหม่")
         if row["pin"] != body.pin:
             cur.execute(
                 """UPDATE players SET pin_fails = pin_fails + 1,
@@ -423,24 +711,19 @@ def login(body: LoginIn, request: Request, response: Response):
                 raise err(429, f"ใส่ PIN ผิด {PIN_MAX_FAILS} ครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
             c.commit()  # keep the fail count even though we answer with an error
             raise err(401, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
-        cur.execute("UPDATE players SET pin_fails = 0, pin_locked_until = NULL WHERE id = %s", (body.player_id,))
-    set_cookie(request, response, row["token"])
+        cur.execute(
+            """UPDATE players SET user_id = %s, pin = NULL, pin_fails = 0, pin_locked_until = NULL
+               WHERE id = %s""",
+            (ctx.user["id"], body.player_id),
+        )
     return {"ok": True}
 
 
-@app.post("/api/logout")
-def logout(response: Response):
-    response.delete_cookie(COOKIE)
-    return {"ok": True}
-
-
-@app.post("/api/flip")
-def flip(tv_token: str | None = Cookie(None)):
+@t.post("/flip")
+def flip(r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        me = find_me(cur, tv_token)
-        if not me:
-            raise err(401, "ยังไม่ได้เข้าห้อง")
-        cur.execute("UPDATE players SET flipped = true WHERE id = %s", (me["id"],))
+        ctx = open_trip(cur, r)
+        cur.execute("UPDATE players SET flipped = true WHERE id = %s", (need_player(ctx)["id"],))
     return {"ok": True}
 
 
@@ -448,22 +731,20 @@ class VoteIn(BaseModel):
     option_id: int
 
 
-@app.post("/api/vote")
-def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
+@t.post("/vote")
+def vote(body: VoteIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)  # one vote at a time, so exactly one voter sees "everyone has voted" and closes the poll
-        me = find_me(cur, tv_token)
-        if not me:
-            raise err(401, "ยังไม่ได้เข้าห้อง")
+        ctx = open_trip(cur, r, lock=True)  # one vote at a time: exactly one voter sees "everyone has voted"
+        me = need_player(ctx)
         cur.execute(
             """SELECT o.poll_id FROM options o JOIN polls p ON p.id = o.poll_id
-               WHERE o.id = %s AND p.status = 'open'""",
-            (body.option_id,),
+               WHERE o.id = %s AND p.trip_id = %s AND p.status = 'open'""",
+            (body.option_id, ctx.tid),
         )
         row = cur.fetchone()
         if not row:
             raise err(409, "เรื่องนี้ปิดโหวตแล้ว หรือไม่มีตัวเลือกนี้")
-        _, scores = today_scores(cur)
+        _, scores = today_scores(cur, ctx.trip)
         cur.execute(
             """INSERT INTO votes (poll_id, player_id, option_id, weight, role_id, player_name, gender)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
@@ -473,47 +754,44 @@ def vote(body: VoteIn, tv_token: str | None = Cookie(None)):
         )
         if cur.rowcount == 0:
             raise err(409, "คุณโหวตเรื่องนี้ไปแล้ว แก้ไม่ได้")
-        finish_if_complete(cur, row["poll_id"])
+        finish_if_complete(cur, ctx.tid, row["poll_id"])
     return {"ok": True}
 
 
-@app.get("/api/options/{oid}/photo")
-def photo(oid: int):
+@t.get("/options/{oid}/photo")
+def photo(oid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT photo, photo_mime FROM options WHERE id = %s", (oid,))
-        row = cur.fetchone()
-    if not row or row["photo"] is None:
+        ctx = open_trip(cur, r)
+        row = get_option(cur, ctx.tid, oid)
+    if row["photo"] is None:
         raise err(404, "ไม่มีรูป")
     return Response(bytes(row["photo"]), media_type=row["photo_mime"],
-                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
-# ---------- คิดเงิน (bill) ----------
+# ---------- trip: คิดเงิน (bill) ----------
 # One bill per trip. Amounts are satang (int). Flow: add expenses -> everyone presses "ยืนยัน"
 # -> suggested transfers appear -> the receiver (or admin) presses "ได้รับแล้ว". See docs/spec/bill.md.
 
 MAX_AMOUNT = 10_000_000_00  # 10M baht
 
 
-def bill_actor(cur, token: str | None, admin_key: str) -> tuple[dict | None, bool]:
-    """(player or None, is_admin). Needs one of the two."""
-    me = find_me(cur, token)
-    adm = is_admin(admin_key)
-    if not me and not adm:
-        raise err(401, "ยังไม่ได้เข้าห้อง")
-    return me, adm
+def bill_actor(ctx: Ctx) -> None:
+    """Players and admins of the trip only."""
+    if not ctx.me and not ctx.admin:
+        raise err(401, "ยังไม่ได้เข้าทริปนี้")
 
 
-def bill_has_payments(cur) -> bool:
-    cur.execute("SELECT EXISTS (SELECT 1 FROM bill_payments) AS x")
+def bill_has_payments(cur, tid: int) -> bool:
+    cur.execute("SELECT EXISTS (SELECT 1 FROM bill_payments WHERE trip_id = %s) AS x", (tid,))
     return cur.fetchone()["x"]
 
 
-def bill_changed(cur) -> None:
+def bill_changed(cur, tid: int) -> None:
     """Expenses changed: every confirmation is void. Refused once a transfer is marked paid."""
-    if bill_has_payments(cur):
+    if bill_has_payments(cur, tid):
         raise err(409, "มีคนกดได้รับเงินแล้ว แก้บิลไม่ได้ ให้ยกเลิก \"ได้รับแล้ว\" ก่อน")
-    cur.execute("DELETE FROM bill_confirms")
+    cur.execute("DELETE FROM bill_confirms WHERE trip_id = %s", (tid,))
 
 
 def settle(net: dict[str, int]) -> list[dict]:
@@ -533,22 +811,24 @@ def settle(net: dict[str, int]) -> list[dict]:
     return out
 
 
-@app.get("/api/bill")
-def get_bill(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.get("/bill")
+def get_bill(r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        cur.execute("SELECT id, name FROM players ORDER BY name")
+        ctx = open_trip(cur, r)
+        bill_actor(ctx)
+        tid, me = ctx.tid, ctx.me
+        cur.execute("SELECT id, name FROM players WHERE trip_id = %s ORDER BY name", (tid,))
         players = cur.fetchall()
-        cur.execute("SELECT * FROM expenses ORDER BY created_at DESC, id DESC")
+        cur.execute("SELECT * FROM expenses WHERE trip_id = %s ORDER BY created_at DESC, id DESC", (tid,))
         exps = cur.fetchall()
-        cur.execute("SELECT * FROM expense_shares")
+        cur.execute("SELECT * FROM expense_shares WHERE trip_id = %s", (tid,))
         shares: dict[int, dict[str, int]] = {}
         for s in cur.fetchall():
             shares.setdefault(s["expense_id"], {})[str(s["player_id"])] = s["share"]
-        cur.execute("SELECT player_id FROM bill_confirms")
-        confirmed = {str(r["player_id"]) for r in cur.fetchall()}
-        cur.execute("SELECT * FROM bill_payments")
-        paid = {(str(r["from_id"]), str(r["to_id"])): r for r in cur.fetchall()}
+        cur.execute("SELECT player_id FROM bill_confirms WHERE trip_id = %s", (tid,))
+        confirmed = {str(row["player_id"]) for row in cur.fetchall()}
+        cur.execute("SELECT * FROM bill_payments WHERE trip_id = %s", (tid,))
+        paid = {(str(row["from_id"]), str(row["to_id"])): row for row in cur.fetchall()}
 
     paid_sum = {str(p["id"]): 0 for p in players}
     owe_sum = dict(paid_sum)
@@ -561,18 +841,19 @@ def get_bill(tv_token: str | None = Cookie(None), x_admin_key: str = Header(""))
     involved = {k for k in net if paid_sum[k] or owe_sum.get(k)}
     all_ok = bool(exps) and involved <= confirmed
     transfers = settle(net) if all_ok else []
-    for t in transfers:
-        p = paid.get((t["from"], t["to"]))
-        t["paid"] = bool(p and p["amount"] == t["amount"])
+    for tr in transfers:
+        p = paid.get((tr["from"], tr["to"]))
+        tr["paid"] = bool(p and p["amount"] == tr["amount"])
+    base = f"/api/t/{ctx.trip['code']}/expenses"
     return {
         "me": me and str(me["id"]),
-        "admin": adm,
+        "admin": ctx.admin,
         "players": [{"id": str(p["id"]), "name": p["name"]} for p in players],
         "expenses": [
             {"id": e["id"], "title": e["title"], "amount": e["amount"], "payer": str(e["payer_id"]),
              "mode": e["split_mode"], "note": e["note"], "shares": shares.get(e["id"], {}),
              "mine": bool(me and e["created_by"] == me["id"]), "at": e["created_at"].isoformat(),
-             "receipt": f"/api/expenses/{e['id']}/receipt?v={e['receipt_key'][-12:]}" if e["receipt_key"] else None}
+             "receipt": f"{base}/{e['id']}/receipt?v={e['receipt_key'][-12:]}" if e["receipt_key"] else None}
             for e in exps
         ],
         "summary": [
@@ -597,18 +878,19 @@ class ExpenseIn(BaseModel):
     note: str = Field("", max_length=200)
 
 
-def split_shares(cur, body: ExpenseIn) -> dict[uuid.UUID, int]:
+def split_shares(cur, tid: int, body: ExpenseIn) -> dict[uuid.UUID, int]:
     ids = list(body.shares)
-    cur.execute("SELECT id FROM players WHERE id = ANY(%s) ORDER BY name", (ids + [body.payer_id],))
-    known = [r["id"] for r in cur.fetchall()]
+    cur.execute("SELECT id FROM players WHERE trip_id = %s AND id = ANY(%s) ORDER BY name",
+                (tid, ids + [body.payer_id]))
+    known = [row["id"] for row in cur.fetchall()]
     if body.payer_id not in known or any(i not in known for i in ids):
-        raise err(400, "มีชื่อที่ไม่อยู่ในห้องแล้ว รีเฟรชแล้วลองใหม่")
+        raise err(400, "มีชื่อที่ไม่อยู่ในทริปแล้ว รีเฟรชแล้วลองใหม่")
     if body.mode == "equal":
         who = [i for i in known if i in body.shares]  # sorted by name: the extra satang go to the first ones
         if not who:
             raise err(400, "เลือกคนหารอย่างน้อย 1 คน")
-        q, r = divmod(body.amount, len(who))
-        return {p: q + (1 if n < r else 0) for n, p in enumerate(who)}
+        q, rem = divmod(body.amount, len(who))
+        return {p: q + (1 if n < rem else 0) for n, p in enumerate(who)}
     out = {p: s for p, s in body.shares.items() if s}
     if any(s < 0 for s in out.values()) or not out:
         raise err(400, "ใส่ยอดของแต่ละคนให้ถูก")
@@ -617,91 +899,94 @@ def split_shares(cur, body: ExpenseIn) -> dict[uuid.UUID, int]:
     return out
 
 
-def save_expense(cur, eid: int, body: ExpenseIn) -> None:
-    sh = split_shares(cur, body)
-    cur.execute("DELETE FROM expense_shares WHERE expense_id = %s", (eid,))
+def save_expense(cur, tid: int, eid: int, body: ExpenseIn) -> None:
+    sh = split_shares(cur, tid, body)
+    cur.execute("DELETE FROM expense_shares WHERE trip_id = %s AND expense_id = %s", (tid, eid))
     for p, s in sh.items():
-        cur.execute("INSERT INTO expense_shares (expense_id, player_id, share) VALUES (%s, %s, %s)", (eid, p, s))
+        cur.execute("INSERT INTO expense_shares (trip_id, expense_id, player_id, share) VALUES (%s, %s, %s, %s)",
+                    (tid, eid, p, s))
 
 
-def own_expense(cur, eid: int, me: dict | None, adm: bool) -> None:
-    cur.execute("SELECT created_by FROM expenses WHERE id = %s", (eid,))
+def own_expense(cur, ctx: Ctx, eid: int) -> None:
+    cur.execute("SELECT created_by FROM expenses WHERE id = %s AND trip_id = %s", (eid, ctx.tid))
     row = cur.fetchone()
     if not row:
         raise err(404, "ไม่มีรายการนี้")
-    if not adm and not (me and row["created_by"] == me["id"]):
+    if not ctx.admin and not (ctx.me and row["created_by"] == ctx.me["id"]):
         raise err(403, "แก้หรือลบได้เฉพาะคนที่เพิ่มรายการนี้ หรือแอดมิน")
 
 
-@app.post("/api/expenses")
-def add_expense(body: ExpenseIn, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.post("/expenses")
+def add_expense(body: ExpenseIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        me, _ = bill_actor(cur, tv_token, x_admin_key)
-        bill_changed(cur)
+        ctx = open_trip(cur, r, lock=True)
+        bill_actor(ctx)
+        bill_changed(cur, ctx.tid)
+        split_shares(cur, ctx.tid, body)  # validate before the insert (payer must be in this trip)
         cur.execute(
-            """INSERT INTO expenses (title, amount, payer_id, split_mode, note, created_by)
-               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-            (body.title.strip(), body.amount, body.payer_id, body.mode, body.note.strip(), me and me["id"]),
+            """INSERT INTO expenses (trip_id, title, amount, payer_id, split_mode, note, created_by)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (ctx.tid, body.title.strip(), body.amount, body.payer_id, body.mode, body.note.strip(),
+             ctx.me and ctx.me["id"]),
         )
         eid = cur.fetchone()["id"]
-        save_expense(cur, eid, body)
+        save_expense(cur, ctx.tid, eid, body)
     return {"ok": True, "id": eid}
 
 
-@app.put("/api/expenses/{eid}")
-def edit_expense(eid: int, body: ExpenseIn, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.put("/expenses/{eid}")
+def edit_expense(eid: int, body: ExpenseIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        own_expense(cur, eid, me, adm)
-        bill_changed(cur)
+        ctx = open_trip(cur, r, lock=True)
+        bill_actor(ctx)
+        own_expense(cur, ctx, eid)
+        bill_changed(cur, ctx.tid)
+        split_shares(cur, ctx.tid, body)
         cur.execute(
-            "UPDATE expenses SET title = %s, amount = %s, payer_id = %s, split_mode = %s, note = %s WHERE id = %s",
-            (body.title.strip(), body.amount, body.payer_id, body.mode, body.note.strip(), eid),
+            """UPDATE expenses SET title = %s, amount = %s, payer_id = %s, split_mode = %s, note = %s
+               WHERE id = %s AND trip_id = %s""",
+            (body.title.strip(), body.amount, body.payer_id, body.mode, body.note.strip(), eid, ctx.tid),
         )
-        save_expense(cur, eid, body)
+        save_expense(cur, ctx.tid, eid, body)
     return {"ok": True}
 
 
-@app.delete("/api/expenses/{eid}")
-def delete_expense(eid: int, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.delete("/expenses/{eid}")
+def delete_expense(eid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        own_expense(cur, eid, me, adm)
-        bill_changed(cur)
-        cur.execute("DELETE FROM expenses WHERE id = %s RETURNING receipt_key", (eid,))
+        ctx = open_trip(cur, r, lock=True)
+        bill_actor(ctx)
+        own_expense(cur, ctx, eid)
+        bill_changed(cur, ctx.tid)
+        cur.execute("DELETE FROM expenses WHERE id = %s AND trip_id = %s RETURNING receipt_key", (eid, ctx.tid))
         old = cur.fetchone()["receipt_key"]
     storage.delete([old])  # after commit
     return {"ok": True}
 
 
-def receipt_key(cur, eid: int, mime: str) -> str:
-    """receipts/trip=<n>/dt=<expense date>/expense=<id>/<upload time>-<rand>.<ext>  (dates in Asia/Bangkok)"""
+def receipt_key(cur, ctx: Ctx, eid: int, mime: str) -> str:
+    """receipts/trip=<code>/round=<n>/dt=<expense date>/expense=<id>/<upload time>-<rand>.<ext> (Asia/Bangkok)"""
     cur.execute(
-        """SELECT r.trip_id,
-                  to_char(e.created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS dt,
+        """SELECT to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS dt,
                   to_char(now() AT TIME ZONE 'Asia/Bangkok', 'YYYYMMDD-HH24MISS') AS ts
-           FROM expenses e CROSS JOIN room r WHERE e.id = %s""",
-        (eid,),
+           FROM expenses WHERE id = %s AND trip_id = %s""",
+        (eid, ctx.tid),
     )
-    r = cur.fetchone()
-    return (f"receipts/trip={r['trip_id']}/dt={r['dt']}/expense={eid}/"
-            f"{r['ts']}-{secrets.token_hex(3)}.{mime.split('/')[1]}")
+    row = cur.fetchone()
+    return (f"receipts/trip={ctx.trip['code']}/round={ctx.trip['bill_round']}/dt={row['dt']}/expense={eid}/"
+            f"{row['ts']}-{secrets.token_hex(3)}.{mime.split('/')[1]}")
 
 
-def receipt_store(cur, eid: int, key: str | None, mime: str | None) -> str | None:
+def receipt_store(cur, tid: int, eid: int, key: str | None, mime: str | None) -> str | None:
     """Point the expense at a new receipt (or none); returns the old key to delete after commit."""
-    cur.execute("SELECT receipt_key FROM expenses WHERE id = %s FOR UPDATE", (eid,))
+    cur.execute("SELECT receipt_key FROM expenses WHERE id = %s AND trip_id = %s FOR UPDATE", (eid, tid))
     old = cur.fetchone()["receipt_key"]
     cur.execute("UPDATE expenses SET receipt_key = %s, receipt_mime = %s WHERE id = %s", (key, mime, eid))
     return old
 
 
-@app.put("/api/expenses/{eid}/receipt")
-async def upload_receipt(eid: int, request: Request, tv_token: str | None = Cookie(None),
-                         x_admin_key: str = Header("")):
+@t.put("/expenses/{eid}/receipt")
+async def upload_receipt(eid: int, request: Request, r: TripReq = Depends()):
     """Raw image body, shrunk by the browser. Doesn't touch the amounts, so it works on a locked bill too."""
     if not storage.enabled():
         raise err(503, "ยังไม่ได้ตั้งค่าที่เก็บไฟล์ (S3)")
@@ -712,35 +997,38 @@ async def upload_receipt(eid: int, request: Request, tv_token: str | None = Cook
     if not data or len(data) > MAX_PHOTO:
         raise err(413, "รูปใหญ่เกิน 3 MB")
     with pool.connection() as c, c.cursor() as cur:
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        own_expense(cur, eid, me, adm)
-        key = receipt_key(cur, eid, mime)
+        ctx = open_trip(cur, r)
+        bill_actor(ctx)
+        own_expense(cur, ctx, eid)
+        key = receipt_key(cur, ctx, eid, mime)
     storage.put(key, data, mime)
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT 1 FROM expenses WHERE id = %s", (eid,))
+        cur.execute("SELECT 1 FROM expenses WHERE id = %s AND trip_id = %s", (eid, ctx.tid))
         if not cur.fetchone():  # deleted while uploading
             storage.delete([key])
             raise err(404, "ไม่มีรายการนี้")
-        old = receipt_store(cur, eid, key, mime)
+        old = receipt_store(cur, ctx.tid, eid, key, mime)
     storage.delete([old])
     return {"ok": True}
 
 
-@app.delete("/api/expenses/{eid}/receipt")
-def delete_receipt(eid: int, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.delete("/expenses/{eid}/receipt")
+def delete_receipt(eid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        own_expense(cur, eid, me, adm)
-        old = receipt_store(cur, eid, None, None)
+        ctx = open_trip(cur, r)
+        bill_actor(ctx)
+        own_expense(cur, ctx, eid)
+        old = receipt_store(cur, ctx.tid, eid, None, None)
     storage.delete([old])
     return {"ok": True}
 
 
-@app.get("/api/expenses/{eid}/receipt")
-def get_receipt(eid: int, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.get("/expenses/{eid}/receipt")
+def get_receipt(eid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        bill_actor(cur, tv_token, x_admin_key)  # players in the room only
-        cur.execute("SELECT receipt_key, receipt_mime FROM expenses WHERE id = %s", (eid,))
+        ctx = open_trip(cur, r)
+        bill_actor(ctx)  # players and admins of this trip only
+        cur.execute("SELECT receipt_key, receipt_mime FROM expenses WHERE id = %s AND trip_id = %s", (eid, ctx.tid))
         row = cur.fetchone()
     if not row or not row["receipt_key"] or not storage.enabled():
         raise err(404, "ไม่มีรูป")
@@ -752,19 +1040,18 @@ class OnIn(BaseModel):
     on: bool
 
 
-@app.post("/api/bill/confirm")
-def confirm_bill(body: OnIn, tv_token: str | None = Cookie(None)):
+@t.post("/bill/confirm")
+def confirm_bill(body: OnIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        me = find_me(cur, tv_token)
-        if not me:
-            raise err(401, "ยังไม่ได้เข้าห้อง")
+        ctx = open_trip(cur, r, lock=True)
+        me = need_player(ctx)
         if body.on:
-            cur.execute("INSERT INTO bill_confirms (player_id) VALUES (%s) ON CONFLICT DO NOTHING", (me["id"],))
+            cur.execute("INSERT INTO bill_confirms (trip_id, player_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                        (ctx.tid, me["id"]))
         else:
-            if bill_has_payments(cur):
+            if bill_has_payments(cur, ctx.tid):
                 raise err(409, "มีคนกดได้รับเงินแล้ว ยกเลิกยืนยันไม่ได้")
-            cur.execute("DELETE FROM bill_confirms WHERE player_id = %s", (me["id"],))
+            cur.execute("DELETE FROM bill_confirms WHERE trip_id = %s AND player_id = %s", (ctx.tid, me["id"]))
     return {"ok": True}
 
 
@@ -775,70 +1062,148 @@ class PayIn(BaseModel):
     on: bool
 
 
-@app.post("/api/bill/paid")
-def mark_paid(body: PayIn, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+@t.post("/bill/paid")
+def mark_paid(body: PayIn, r: TripReq = Depends()):
     """The receiver (or admin) marks one suggested transfer as received / not received."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        me, adm = bill_actor(cur, tv_token, x_admin_key)
-        if not adm and me["id"] != body.to_id:
+        ctx = open_trip(cur, r, lock=True)
+        bill_actor(ctx)
+        if not ctx.admin and ctx.me["id"] != body.to_id:
             raise err(403, "กดได้เฉพาะคนรับเงิน")
         if body.on:
+            cur.execute("SELECT count(*) AS n FROM players WHERE trip_id = %s AND id IN (%s, %s)",
+                        (ctx.tid, body.from_id, body.to_id))
+            if cur.fetchone()["n"] != 2:
+                raise err(400, "มีชื่อที่ไม่อยู่ในทริปแล้ว รีเฟรชแล้วลองใหม่")
             cur.execute(
-                """INSERT INTO bill_payments (from_id, to_id, amount, paid_by) VALUES (%s, %s, %s, %s)
-                   ON CONFLICT (from_id, to_id) DO UPDATE SET amount = EXCLUDED.amount, paid_by = EXCLUDED.paid_by,
-                   paid_at = now()""",
-                (body.from_id, body.to_id, body.amount, me and me["id"]),
+                """INSERT INTO bill_payments (trip_id, from_id, to_id, amount, paid_by) VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (trip_id, from_id, to_id) DO UPDATE SET amount = EXCLUDED.amount,
+                   paid_by = EXCLUDED.paid_by, paid_at = now()""",
+                (ctx.tid, body.from_id, body.to_id, body.amount, ctx.me and ctx.me["id"]),
             )
         else:
-            cur.execute("DELETE FROM bill_payments WHERE from_id = %s AND to_id = %s", (body.from_id, body.to_id))
+            cur.execute("DELETE FROM bill_payments WHERE trip_id = %s AND from_id = %s AND to_id = %s",
+                        (ctx.tid, body.from_id, body.to_id))
     return {"ok": True}
 
 
-def bill_in_use(cur, pid: uuid.UUID | None = None) -> bool:
+def bill_in_use(cur, tid: int, pid: uuid.UUID | None = None) -> bool:
     if pid is None:
-        cur.execute("SELECT EXISTS (SELECT 1 FROM expenses) AS x")
+        cur.execute("SELECT EXISTS (SELECT 1 FROM expenses WHERE trip_id = %s) AS x", (tid,))
     else:
         cur.execute(
-            """SELECT EXISTS (SELECT 1 FROM expenses WHERE payer_id = %(p)s)
-                   OR EXISTS (SELECT 1 FROM expense_shares WHERE player_id = %(p)s) AS x""",
-            {"p": pid},
+            """SELECT EXISTS (SELECT 1 FROM expenses WHERE trip_id = %(t)s AND payer_id = %(p)s)
+                   OR EXISTS (SELECT 1 FROM expense_shares WHERE trip_id = %(t)s AND player_id = %(p)s) AS x""",
+            {"t": tid, "p": pid},
         )
     return cur.fetchone()["x"]
 
 
-# ---------- admin: room & roles ----------
+# ---------- trip admin: trip, admins, roles ----------
 
-admin = Depends(require_admin)
-
-
-@app.get("/api/admin/check", dependencies=[admin])
-def admin_check():
-    return {"ok": True}
-
-
-class RoomIn(BaseModel):
+class TripPatchIn(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=60)
     score_range: int | None = Field(None, ge=1, le=20)
     score_mode: str | None = Field(None, pattern="^(random|fixed)$")
 
 
-@app.put("/api/admin/room", dependencies=[admin])
-def set_room(body: RoomIn):
+@t.patch("")
+def patch_trip(body: TripPatchIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        tid = ctx.tid
+        if body.name is not None:
+            cur.execute("UPDATE trips SET name = %s WHERE id = %s", (body.name.strip(), tid))
         if body.score_mode is not None:
             # one set of weights per vote: never switch while a poll is open
-            if (active_poll(cur) or {}).get("status") == "open":
+            if poll_is_open(cur, tid):
                 raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยเปลี่ยนวิธีให้คะแนน")
-            cur.execute("UPDATE room SET score_mode = %s WHERE id = 1", (body.score_mode,))
+            cur.execute("UPDATE trips SET score_mode = %s WHERE id = %s", (body.score_mode, tid))
         if body.score_range is not None:
-            cur.execute("UPDATE room SET score_range = %s WHERE id = 1", (body.score_range,))
+            cur.execute("UPDATE trips SET score_range = %s WHERE id = %s", (body.score_range, tid))
             # Re-draw today's scores with the new range, unless a poll is open: then the range waits
             # for the next draw so the open vote keeps one set of weights.
-            if (active_poll(cur) or {}).get("status") != "open":
-                cur.execute(f"DELETE FROM daily_scores WHERE day = {TODAY}")
+            if not poll_is_open(cur, tid):
+                cur.execute(f"DELETE FROM daily_scores WHERE trip_id = %s AND day = {TODAY}", (tid,))
                 return {"ok": True, "redrawn": True}
     return {"ok": True, "redrawn": False}
+
+
+class DeleteTripIn(BaseModel):
+    confirm: str  # must repeat the trip code
+
+
+@t.delete("")
+def delete_trip(body: DeleteTripIn, r: TripReq = Depends()):
+    """Owner only: delete the trip with everything in it, and its receipt files."""
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        if not ctx.owner:
+            raise err(403, "ลบทริปได้เฉพาะเจ้าของทริป")
+        if body.confirm != ctx.trip["code"]:
+            raise err(400, "พิมพ์รหัสทริปให้ตรงเพื่อยืนยัน")
+        cur.execute("SELECT receipt_key FROM expenses WHERE trip_id = %s AND receipt_key IS NOT NULL", (ctx.tid,))
+        keys = [row["receipt_key"] for row in cur.fetchall()]
+        # votes/options go with polls; shares/confirms/payments must go before players (composite FKs)
+        for table in ("bill_payments", "bill_confirms", "expense_shares", "expenses", "polls"):
+            cur.execute(sql.SQL("DELETE FROM {} WHERE trip_id = %s").format(sql.Identifier(table)), (ctx.tid,))
+        cur.execute("DELETE FROM trips WHERE id = %s", (ctx.tid,))
+    storage.delete(keys)
+    return {"ok": True}
+
+
+class AdminKeyIn(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+
+
+@t.post("/claim-admin")
+def claim_admin(body: AdminKeyIn, r: TripReq = Depends()):
+    """Migrated trip with no admin yet: whoever knows the old ADMIN_KEY becomes its owner (one time)."""
+    real = os.environ.get("ADMIN_KEY", "")
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        cur.execute("SELECT EXISTS (SELECT 1 FROM trip_admins WHERE trip_id = %s) AS x", (ctx.tid,))
+        if cur.fetchone()["x"]:
+            raise err(409, "ทริปนี้มีเจ้าของแล้ว")
+        if not real or not secrets.compare_digest(body.key.encode(), real.encode()):
+            raise err(401, "รหัสแอดมินไม่ถูกต้อง")
+        cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')",
+                    (ctx.tid, ctx.user["id"]))
+    return {"ok": True}
+
+
+class AdminIn(BaseModel):
+    user_id: uuid.UUID
+
+
+@t.post("/admins")
+def add_admin(body: AdminIn, r: TripReq = Depends()):
+    """Owner makes a player of this trip (signed in with LINE) an admin."""
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        if not ctx.owner:
+            raise err(403, "เพิ่มแอดมินได้เฉพาะเจ้าของทริป")
+        cur.execute("SELECT 1 FROM players WHERE trip_id = %s AND user_id = %s", (ctx.tid, body.user_id))
+        if not cur.fetchone():
+            raise err(404, "คนนี้ยังไม่ได้อยู่ในทริปนี้")
+        cur.execute(
+            "INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'admin') ON CONFLICT DO NOTHING",
+            (ctx.tid, body.user_id),
+        )
+    return {"ok": True}
+
+
+@t.delete("/admins/{uid}")
+def remove_admin(uid: uuid.UUID, r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        if not ctx.owner:
+            raise err(403, "ถอดแอดมินได้เฉพาะเจ้าของทริป")
+        cur.execute("DELETE FROM trip_admins WHERE trip_id = %s AND user_id = %s AND role = 'admin'", (ctx.tid, uid))
+        if cur.rowcount == 0:
+            raise err(404, "ไม่มีแอดมินคนนี้ (เจ้าของทริปถอดไม่ได้)")
+    return {"ok": True}
 
 
 class RoleIn(BaseModel):
@@ -849,21 +1214,24 @@ class RoleIn(BaseModel):
     fixed_score: int | None = Field(None, ge=-20, le=20)
 
 
-@app.patch("/api/admin/roles/{rid}", dependencies=[admin])
-def patch_role(rid: str, body: RoleIn):
+@t.patch("/roles/{rid}")
+def patch_role(rid: str, body: RoleIn, r: TripReq = Depends()):
     fields = body.model_dump(exclude_none=True)
-    if not fields:
-        return {"ok": True}
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if fields.get("enabled") is False and rid in held_roles(cur):
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if not fields:
+            return {"ok": True}
+        held = holders(cur, ctx.tid)
+        if fields.get("enabled") is False and rid in held:
             raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องรีเซ็ตบทบาทก่อน")
-        if "count" in fields and fields["count"] < holders(cur).get(rid, 0):
-            raise err(409, f"มีคนได้อาชีพนี้แล้ว {holders(cur)[rid]} คน ลดจำนวนช่องให้น้อยกว่านั้นไม่ได้")
-        if "fixed_score" in fields and (active_poll(cur) or {}).get("status") == "open":
+        if "count" in fields and fields["count"] < held.get(rid, 0):
+            raise err(409, f"มีคนได้อาชีพนี้แล้ว {held[rid]} คน ลดจำนวนช่องให้น้อยกว่านั้นไม่ได้")
+        if "fixed_score" in fields and poll_is_open(cur, ctx.tid):
             raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยแก้คะแนน")
         sets = ", ".join(f"{k} = %({k})s" for k in fields)  # keys come from the pydantic model, not the client
-        cur.execute(f"UPDATE roles SET {sets} WHERE id = %(rid)s", {**fields, "rid": rid})
+        cur.execute(f"UPDATE roles SET {sets} WHERE trip_id = %(tid)s AND id = %(rid)s",
+                    {**fields, "tid": ctx.tid, "rid": rid})
         if cur.rowcount == 0:
             raise err(404, "ไม่มีอาชีพนี้")
     return {"ok": True}
@@ -873,160 +1241,182 @@ class PresetIn(BaseModel):
     preset: str = Field(pattern="^(p5|p10|all)$")
 
 
-def apply_preset(cur, name: str) -> int:
+def apply_preset(cur, tid: int, name: str) -> int:
     """Enable the preset's roles (1 slot each; "all" = every role at its roles.json count).
     A role someone already holds is never switched off. Returns how many were kept on that way."""
-    counts = {r["id"]: r["count"] for r in json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]}
-    held = holders(cur)
-    cur.execute("SELECT id FROM roles")
+    counts = {r["id"]: r["count"] for r in roles_json()}
+    held = holders(cur, tid)
+    cur.execute("SELECT id FROM roles WHERE trip_id = %s", (tid,))
     skipped = 0
-    for (rid,) in ((r["id"],) for r in cur.fetchall()):
+    for rid in [row["id"] for row in cur.fetchall()]:
         want = name == "all" or rid in PRESETS[name]
         if not want and rid in held:
             skipped += 1
             continue
         count = max(counts.get(rid, 1) if name == "all" else 1, held.get(rid, 0))  # never below its holders
-        cur.execute("UPDATE roles SET enabled = %s, count = CASE WHEN %s THEN %s ELSE count END WHERE id = %s",
-                    (want, want, count, rid))
+        cur.execute(
+            """UPDATE roles SET enabled = %s, count = CASE WHEN %s THEN %s ELSE count END
+               WHERE trip_id = %s AND id = %s""",
+            (want, want, count, tid, rid),
+        )
     return skipped
 
 
-@app.post("/api/admin/roles/preset", dependencies=[admin])
-def preset(body: PresetIn):
+@t.post("/roles/preset")
+def preset(body: PresetIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        return {"ok": True, "skipped": apply_preset(cur, body.preset)}
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        return {"ok": True, "skipped": apply_preset(cur, ctx.tid, body.preset)}
 
 
-@app.post("/api/admin/roles/reset", dependencies=[admin])
-def reset_roles():
+@t.post("/roles/reset")
+def reset_roles(r: TripReq = Depends()):
     """Everyone loses their role and must join again. Past poll results keep their snapshot."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        poll = active_poll(cur)
-        if poll and poll["status"] == "open":
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if poll_is_open(cur, ctx.tid):
             raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยรีเซ็ตบทบาท")
-        if bill_in_use(cur):
+        if bill_in_use(cur, ctx.tid):
             raise err(409, "ยังมีบิลค้างอยู่ ล้างบิลก่อนแล้วค่อยรีเซ็ตบทบาท")
-        cur.execute("DELETE FROM players")
+        cur.execute("DELETE FROM bill_payments WHERE trip_id = %s", (ctx.tid,))
+        cur.execute("DELETE FROM players WHERE trip_id = %s", (ctx.tid,))
     return {"ok": True}
 
 
-@app.post("/api/admin/polls/reset", dependencies=[admin])
-def reset_polls():
+@t.post("/polls/reset")
+def reset_polls(r: TripReq = Depends()):
     """End of trip: delete every poll (draft, open, closed) with its options, photos and votes.
     Players and roles stay; use roles/reset for those."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        cur.execute("DELETE FROM polls")
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        cur.execute("DELETE FROM polls WHERE trip_id = %s", (ctx.tid,))
         n = cur.rowcount
     return {"ok": True, "deleted": n}
 
 
-@app.delete("/api/admin/players/{pid}", dependencies=[admin])
-def kick(pid: uuid.UUID):
+@t.delete("/players/{pid}")
+def kick(pid: uuid.UUID, r: TripReq = Depends()):
     """Remove one player (e.g. typo in name). Their slot goes back in the pool."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if bill_in_use(cur, pid):
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        tid = ctx.tid
+        cur.execute("SELECT 1 FROM players WHERE id = %s AND trip_id = %s", (pid, tid))
+        if not cur.fetchone():
+            raise err(404, "ไม่มีชื่อนี้แล้ว")
+        if bill_in_use(cur, tid, pid):
             raise err(409, "คนนี้มีรายการในบิล ลบรายการหรือล้างบิลก่อน")
-        cur.execute("DELETE FROM bill_payments WHERE from_id = %(p)s OR to_id = %(p)s", {"p": pid})
-        poll = active_poll(cur)
+        cur.execute("DELETE FROM bill_payments WHERE trip_id = %(t)s AND (from_id = %(p)s OR to_id = %(p)s)",
+                    {"t": tid, "p": pid})
+        poll = active_poll(cur, tid)
         if poll and poll["status"] == "open":
             cur.execute("DELETE FROM votes WHERE poll_id = %s AND player_id = %s", (poll["id"], pid))
-        cur.execute("DELETE FROM players WHERE id = %s", (pid,))
+        cur.execute("DELETE FROM players WHERE id = %s AND trip_id = %s", (pid, tid))
         if poll and poll["status"] == "open":
-            finish_if_complete(cur, poll["id"])  # the one we were waiting for may have been removed
+            finish_if_complete(cur, tid, poll["id"])  # the one we were waiting for may have been removed
     return {"ok": True}
 
 
-@app.post("/api/admin/bill/reset", dependencies=[admin])
-def reset_bill():
-    """End of trip: wipe every expense, confirmation and payment mark, and start trip number +1. Players stay."""
+@t.post("/bill/reset")
+def reset_bill(r: TripReq = Depends()):
+    """End of trip: wipe every expense, confirmation and payment mark, and start bill round +1. Players stay."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        cur.execute("DELETE FROM bill_payments")
-        cur.execute("DELETE FROM bill_confirms")
-        cur.execute("DELETE FROM expenses RETURNING receipt_key")
-        keys = [r["receipt_key"] for r in cur.fetchall()]
-        cur.execute("UPDATE room SET trip_id = trip_id + 1")  # next trip's receipts go to a new trip= folder
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        tid = ctx.tid
+        cur.execute("DELETE FROM bill_payments WHERE trip_id = %s", (tid,))
+        cur.execute("DELETE FROM bill_confirms WHERE trip_id = %s", (tid,))
+        cur.execute("DELETE FROM expenses WHERE trip_id = %s RETURNING receipt_key", (tid,))
+        keys = [row["receipt_key"] for row in cur.fetchall()]
+        cur.execute("UPDATE trips SET bill_round = bill_round + 1 WHERE id = %s", (tid,))
     storage.delete(keys)
     return {"ok": True, "deleted": len(keys)}
 
 
-# ---------- admin: polls ----------
+# ---------- trip admin: polls ----------
 
 class TitleIn(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
 
-@app.post("/api/admin/polls", dependencies=[admin])
-def create_poll(body: TitleIn):
+@t.post("/polls")
+def create_poll(body: TitleIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if active_poll(cur):
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if active_poll(cur, ctx.tid):
             raise err(409, "ยังมีเรื่องที่ไม่ได้ปิดอยู่ เปิดได้ทีละเรื่อง")
-        cur.execute("INSERT INTO polls (title) VALUES (%s) RETURNING id", (body.title.strip(),))
+        cur.execute("INSERT INTO polls (trip_id, title) VALUES (%s, %s) RETURNING id", (ctx.tid, body.title.strip()))
         pid = cur.fetchone()["id"]
     return {"ok": True, "id": pid}
 
 
-@app.patch("/api/admin/polls/{pid}", dependencies=[admin])
-def rename_poll(pid: int, body: TitleIn):
-    with pool.connection() as c:
-        if c.execute("UPDATE polls SET title = %s WHERE id = %s", (body.title.strip(), pid)).rowcount == 0:
+@t.patch("/polls/{pid}")
+def rename_poll(pid: int, body: TitleIn, r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_admin(ctx)
+        cur.execute("UPDATE polls SET title = %s WHERE id = %s AND trip_id = %s", (body.title.strip(), pid, ctx.tid))
+        if cur.rowcount == 0:
             raise err(404, "ไม่มีเรื่องนี้")
     return {"ok": True}
 
 
-@app.delete("/api/admin/polls/{pid}", dependencies=[admin])
-def delete_poll(pid: int):
+@t.delete("/polls/{pid}")
+def delete_poll(pid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if get_poll(cur, pid)["status"] != "draft":
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if get_poll(cur, ctx.tid, pid)["status"] != "draft":
             raise err(409, "ลบได้เฉพาะเรื่องที่ยังไม่เปิดโหวต")
-        cur.execute("DELETE FROM polls WHERE id = %s", (pid,))
+        cur.execute("DELETE FROM polls WHERE id = %s AND trip_id = %s", (pid, ctx.tid))
     return {"ok": True}
 
 
-@app.post("/api/admin/polls/{pid}/open", dependencies=[admin])
-def open_poll(pid: int):
+@t.post("/polls/{pid}/open")
+def open_poll(pid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if get_poll(cur, pid)["status"] != "draft":
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if get_poll(cur, ctx.tid, pid)["status"] != "draft":
             raise err(409, "เรื่องนี้เปิดไปแล้ว")
         cur.execute("SELECT count(*) AS n FROM options WHERE poll_id = %s", (pid,))
         n = cur.fetchone()["n"]
         if not MIN_OPTIONS <= n <= MAX_OPTIONS:
             raise err(409, f"ต้องมีตัวเลือก {MIN_OPTIONS} ถึง {MAX_OPTIONS} ตัวก่อนเปิดโหวต")
-        cur.execute("UPDATE polls SET status = 'open' WHERE id = %s", (pid,))
+        cur.execute("UPDATE polls SET status = 'open' WHERE id = %s AND trip_id = %s", (pid, ctx.tid))
     return {"ok": True}
 
 
-@app.post("/api/admin/polls/{pid}/close", dependencies=[admin])
-def close_poll(pid: int):
+@t.post("/polls/{pid}/close")
+def close_poll(pid: int, r: TripReq = Depends()):
     """Close voting now, before everyone has voted, and show the result of the votes so far."""
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        if get_poll(cur, pid)["status"] != "open":
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        if get_poll(cur, ctx.tid, pid)["status"] != "open":
             raise err(409, "เรื่องนี้ไม่ได้เปิดโหวตอยู่")
         if not vote_count(cur, pid):
             raise err(409, "ยังไม่มีใครโหวต ถ้าไม่ใช้เรื่องนี้แล้ว ให้ปล่อยไว้หรือรอโหวต")
-        finish_poll(cur, pid)
+        finish_poll(cur, ctx.tid, pid)
     return {"ok": True}
 
 
-# ---------- admin: options ----------
+# ---------- trip admin: options ----------
 
 class OptionIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
 
 
-@app.post("/api/admin/polls/{pid}/options", dependencies=[admin])
-def add_option(pid: int, body: OptionIn):
+@t.post("/polls/{pid}/options")
+def add_option(pid: int, body: OptionIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        options_editable(cur, get_poll(cur, pid))
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        options_editable(cur, get_poll(cur, ctx.tid, pid))
         cur.execute("SELECT count(*) AS n, coalesce(max(pos), -1) AS mx FROM options WHERE poll_id = %s", (pid,))
         row = cur.fetchone()
         if row["n"] >= MAX_OPTIONS:
@@ -1035,23 +1425,22 @@ def add_option(pid: int, body: OptionIn):
     return {"ok": True}
 
 
-@app.patch("/api/admin/options/{oid}", dependencies=[admin])
-def rename_option(oid: int, body: OptionIn):
-    with pool.connection() as c:
-        if c.execute("UPDATE options SET name = %s WHERE id = %s", (body.name.strip(), oid)).rowcount == 0:
-            raise err(404, "ไม่มีตัวเลือกนี้")
+@t.patch("/options/{oid}")
+def rename_option(oid: int, body: OptionIn, r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_admin(ctx)
+        get_option(cur, ctx.tid, oid)
+        cur.execute("UPDATE options SET name = %s WHERE id = %s", (body.name.strip(), oid))
     return {"ok": True}
 
 
-@app.delete("/api/admin/options/{oid}", dependencies=[admin])
-def delete_option(oid: int):
+@t.delete("/options/{oid}")
+def delete_option(oid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
-        lock(cur)
-        cur.execute("SELECT poll_id FROM options WHERE id = %s", (oid,))
-        row = cur.fetchone()
-        if not row:
-            raise err(404, "ไม่มีตัวเลือกนี้")
-        poll = get_poll(cur, row["poll_id"])
+        ctx = open_trip(cur, r, lock=True)
+        need_admin(ctx)
+        poll = get_poll(cur, ctx.tid, get_option(cur, ctx.tid, oid)["poll_id"])
         options_editable(cur, poll)
         if poll["status"] == "open":
             cur.execute("SELECT count(*) AS n FROM options WHERE poll_id = %s", (poll["id"],))
@@ -1061,8 +1450,8 @@ def delete_option(oid: int):
     return {"ok": True}
 
 
-@app.put("/api/admin/options/{oid}/photo", dependencies=[admin])
-async def upload_photo(oid: int, request: Request):
+@t.put("/options/{oid}/photo")
+async def upload_photo(oid: int, request: Request, r: TripReq = Depends()):
     """Raw image body. The browser already shrinks it to ≤800px JPEG before sending."""
     mime = request.headers.get("content-type", "").split(";")[0]
     if mime not in PHOTO_TYPES:
@@ -1070,14 +1459,18 @@ async def upload_photo(oid: int, request: Request):
     data = await request.body()
     if not data or len(data) > MAX_PHOTO:
         raise err(413, "รูปใหญ่เกิน 3 MB")
-    with pool.connection() as c:
-        n = c.execute(
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_admin(ctx)
+        get_option(cur, ctx.tid, oid)
+        cur.execute(
             "UPDATE options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
             (data, mime, oid),
-        ).rowcount
-    if n == 0:
-        raise err(404, "ไม่มีตัวเลือกนี้")
+        )
     return {"ok": True}
+
+
+app.include_router(t)
 
 
 # ---------- static ----------
@@ -1088,4 +1481,9 @@ app.mount("/images", StaticFiles(directory=ROOT / "app" / "static" / "images"), 
 
 @app.get("/")
 def index():
+    return FileResponse(ROOT / "app" / "static" / "index.html")
+
+
+@app.get("/t/{code}")
+def trip_page(code: str):
     return FileResponse(ROOT / "app" / "static" / "index.html")
