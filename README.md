@@ -6,7 +6,7 @@
 
 - พฤติกรรมทั้งหมด: [docs/spec/workflow.md](docs/spec/workflow.md)
 - แท็บคิดเงิน (บันทึกค่าใช้จ่าย หาร สรุปใครโอนให้ใคร): [docs/spec/bill.md](docs/spec/bill.md)
-- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/draft-index.html](docs/draft-index.html) (draft เดิม ไม่ได้ใช้รันจริง)
+- ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/ui/v0-draft.html](docs/ui/v0-draft.html) (draft เดิม ไม่ได้ใช้รันจริง)
 
 ## Stack
 
@@ -52,8 +52,8 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 
 | ตาราง | เก็บอะไร |
 |---|---|
-| `roles` | ตัวละคร 15 ตัว: ชื่อชาย/หญิง หน้าที่ จำนวนช่อง เปิด/ปิด |
-| `room` | ตั้งค่าห้อง: ช่วงคะแนนสุ่ม ±N (ห้องเต็มเมื่อช่องบทบาทหมด) |
+| `roles` | ตัวละคร 15 ตัว: ชื่อชาย/หญิง หน้าที่ จำนวนช่อง เปิด/ปิด ลำดับ (`sort` ตาม `roles.json`) คะแนนตายตัว `fixed_score` |
+| `room` | ตั้งค่าห้อง: วิธีให้คะแนน `score_mode` (`fixed` / `random`), จำนวนสมาชิกในทริป N `score_range` (โหมดสุ่ม: −N+int(N/2) ถึง +N), เลขทริป `trip_id` (ห้องเต็มเมื่อช่องบทบาทหมด) |
 | `daily_scores` | คะแนนของแต่ละบทบาทในแต่ละวัน (เวลาไทย) |
 | `players` | ผู้เล่น: ชื่อ เพศ บทบาท PIN และ token สำหรับ cookie |
 | `polls` | เรื่องที่โหวต: draft → open → closed เปิดได้ทีละเรื่อง |
@@ -117,6 +117,7 @@ app/
 docs/
   spec/workflow.md      spec พฤติกรรม
   spec/bill.md          spec แท็บคิดเงิน
-  draft-index.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
+  uat/roles-and-scores.md  test case UAT: ตัวละคร การเข้าห้อง และคะแนน
+  ui/v0-draft.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
 render.yaml             Render blueprint
 ```

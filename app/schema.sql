@@ -18,8 +18,12 @@ CREATE TABLE IF NOT EXISTS room (
   id     int PRIMARY KEY CHECK (id = 1)
 );
 INSERT INTO room (id) VALUES (1) ON CONFLICT DO NOTHING;
--- Daily scores are drawn from -score_range .. +score_range (centred on 0).
-ALTER TABLE room ADD COLUMN IF NOT EXISTS score_range int NOT NULL DEFAULT 8 CHECK (score_range BETWEEN 1 AND 20);
+-- Daily scores are drawn from -N + N/2 .. +N (N = score_range, integer division): skewed positive.
+ALTER TABLE room ADD COLUMN IF NOT EXISTS score_range int NOT NULL DEFAULT 5 CHECK (score_range BETWEEN 1 AND 20);
+ALTER TABLE room ALTER COLUMN score_range SET DEFAULT 5;
+-- 'random': draw every day (above). 'fixed': every role keeps roles.fixed_score (admin-editable, seeded from roles.json).
+ALTER TABLE room ADD COLUMN IF NOT EXISTS score_mode text NOT NULL DEFAULT 'random' CHECK (score_mode IN ('random', 'fixed'));
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS fixed_score int CHECK (fixed_score BETWEEN -20 AND 20);
 
 -- One random score per role per day (Asia/Bangkok). Drawn once, server-side, so everyone sees the same numbers.
 CREATE TABLE IF NOT EXISTS daily_scores (

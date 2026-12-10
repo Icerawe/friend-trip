@@ -1,6 +1,6 @@
 """ทริปป่วน (Friend Trip): FastAPI + Postgres backend.
 
-Behaviour reference: docs/draft-index.html (draft) + CHANGELOG.md, with docs/spec/workflow.md on top:
+Behaviour reference: docs/ui/v0-draft.html (draft) + CHANGELOG.md, with docs/spec/workflow.md on top:
 - players draw a role once; it carries across polls until the admin resets roles
 - the admin runs one poll ("เรื่อง") at a time: draft -> open -> closed
 - a poll closes and shows its result by itself once every player has voted
@@ -34,7 +34,10 @@ from app import storage
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")  # local dev; on Render the env vars are already set (not overridden)
 COOKIE = "tv_token"
-ORIGINAL9 = ["guide", "loan", "rider", "diplomat", "doctor", "foodie", "guard", "local", "beggar"]
+# Role presets by trip size: enabled roles, one slot each. "all" = every role at its roles.json count.
+PRESET5 = ["guide", "loan", "rider", "photo", "foodie"]
+PRESETS = {"p5": PRESET5, "p10": PRESET5 + ["doctor", "house", "dj", "diplomat", "beggar"]}
+DEFAULT_PRESET = "p5"
 MAX_PHOTO = 3 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
@@ -78,13 +81,18 @@ def migrate() -> None:
         _configure(c)
         c.execute((ROOT / "app" / "schema.sql").read_text())
         roles = json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]
+        fresh = c.execute("SELECT NOT EXISTS (SELECT 1 FROM roles) AS x").fetchone()["x"]
         for i, r in enumerate(roles):
             c.execute(
-                """INSERT INTO roles (id, name_m, name_f, count, enabled, duty, sort)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
-                (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i),
+                """INSERT INTO roles (id, name_m, name_f, count, enabled, duty, sort, fixed_score)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (id) DO UPDATE SET sort = EXCLUDED.sort,  -- display order follows roles.json
+                       fixed_score = COALESCE(roles.fixed_score, EXCLUDED.fixed_score)  -- keep admin edits""",
+                (r["id"], r["name_m"], r["name_f"], r["count"], r.get("on", True), r["duty"], i, r.get("score", 0)),
             )
         with c.cursor() as cur:
+            if fresh:
+                apply_preset(cur, DEFAULT_PRESET)
             # Polls left by the older admin-driven reveal flow, or that were complete before auto-close existed.
             cur.execute("UPDATE polls SET status = 'closed' WHERE status = 'reveal'")
             cur.execute("SELECT id FROM polls WHERE status = 'open'")
@@ -148,7 +156,17 @@ TODAY = "(now() AT TIME ZONE 'Asia/Bangkok')::date"
 
 
 def today_scores(cur) -> tuple[str, dict[str, int]]:
-    """Today's score per role, set on the first request of the day.
+    """Score per role for today: the admin's fixed scores, or (random mode) today's draw."""
+    cur.execute(f"SELECT score_mode, {TODAY} AS day FROM room WHERE id = 1")
+    room = cur.fetchone()
+    if room["score_mode"] == "fixed":
+        cur.execute("SELECT id, fixed_score FROM roles")
+        return room["day"].isoformat(), {r["id"]: r["fixed_score"] or 0 for r in cur.fetchall()}
+    return drawn_scores(cur)
+
+
+def drawn_scores(cur) -> tuple[str, dict[str, int]]:
+    """Today's random score per role, set on the first request of the day.
 
     New numbers are drawn only when no poll is open; while one is open, the previous
     day's scores carry over so a vote never changes weight halfway through.
@@ -165,10 +183,12 @@ def today_scores(cur) -> tuple[str, dict[str, int]]:
                     ON CONFLICT DO NOTHING""",
                 (last,),
             )
-        # first day ever, a carried-over set missing a role, or nothing open: draw in -N..+N
+        # first day ever, a carried-over set missing a role, or nothing open: draw in lo..N, lo = -N + N/2
         cur.execute(
             f"""INSERT INTO daily_scores (day, role_id, score)
-                SELECT {TODAY}, r.id, floor(random() * (2 * m.score_range + 1))::int - m.score_range
+                SELECT {TODAY}, r.id,
+                       floor(random() * (2 * m.score_range - m.score_range / 2 + 1))::int
+                       - m.score_range + m.score_range / 2
                 FROM roles r CROSS JOIN room m WHERE m.id = 1
                 ON CONFLICT DO NOTHING"""
         )
@@ -179,8 +199,13 @@ def today_scores(cur) -> tuple[str, dict[str, int]]:
 
 
 def held_roles(cur) -> set[str]:
-    cur.execute("SELECT DISTINCT role_id FROM players")
-    return {r["role_id"] for r in cur.fetchall()}
+    return set(holders(cur))
+
+
+def holders(cur) -> dict[str, int]:
+    """How many players hold each role (roles nobody holds are absent)."""
+    cur.execute("SELECT role_id, count(*) AS n FROM players GROUP BY role_id")
+    return {r["role_id"]: r["n"] for r in cur.fetchall()}
 
 
 def active_poll(cur) -> dict | None:
@@ -244,7 +269,7 @@ def set_cookie(request: Request, response: Response, token) -> None:
 def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
     admin = is_admin(x_admin_key)
     with pool.connection() as c, c.cursor() as cur:
-        cur.execute("SELECT score_range FROM room WHERE id = 1")
+        cur.execute("SELECT score_range, score_mode FROM room WHERE id = 1")
         room = cur.fetchone()
         score_day, scores = today_scores(cur)
         cur.execute("SELECT * FROM roles ORDER BY sort")
@@ -313,9 +338,11 @@ def state(tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
     out = {
         "score_day": score_day,
         "score_range": room["score_range"],
+        "score_mode": room["score_mode"],
         "free_slots": len(slots),
         "roles": [
-            {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty")}, "score": scores.get(r["id"], 0)}
+            {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty", "fixed_score")},
+             "score": scores.get(r["id"], 0)}
             for r in roles
             if admin or (r["enabled"] and r["count"] > 0) or r["id"] in needed
         ],
@@ -792,12 +819,18 @@ def admin_check():
 
 class RoomIn(BaseModel):
     score_range: int | None = Field(None, ge=1, le=20)
+    score_mode: str | None = Field(None, pattern="^(random|fixed)$")
 
 
 @app.put("/api/admin/room", dependencies=[admin])
 def set_room(body: RoomIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
+        if body.score_mode is not None:
+            # one set of weights per vote: never switch while a poll is open
+            if (active_poll(cur) or {}).get("status") == "open":
+                raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยเปลี่ยนวิธีให้คะแนน")
+            cur.execute("UPDATE room SET score_mode = %s WHERE id = 1", (body.score_mode,))
         if body.score_range is not None:
             cur.execute("UPDATE room SET score_range = %s WHERE id = 1", (body.score_range,))
             # Re-draw today's scores with the new range, unless a poll is open: then the range waits
@@ -813,6 +846,7 @@ class RoleIn(BaseModel):
     name_f: str | None = Field(None, min_length=1, max_length=60)
     count: int | None = Field(None, ge=0, le=20)
     enabled: bool | None = None
+    fixed_score: int | None = Field(None, ge=-20, le=20)
 
 
 @app.patch("/api/admin/roles/{rid}", dependencies=[admin])
@@ -824,6 +858,10 @@ def patch_role(rid: str, body: RoleIn):
         lock(cur)
         if fields.get("enabled") is False and rid in held_roles(cur):
             raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องรีเซ็ตบทบาทก่อน")
+        if "count" in fields and fields["count"] < holders(cur).get(rid, 0):
+            raise err(409, f"มีคนได้อาชีพนี้แล้ว {holders(cur)[rid]} คน ลดจำนวนช่องให้น้อยกว่านั้นไม่ได้")
+        if "fixed_score" in fields and (active_poll(cur) or {}).get("status") == "open":
+            raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยแก้คะแนน")
         sets = ", ".join(f"{k} = %({k})s" for k in fields)  # keys come from the pydantic model, not the client
         cur.execute(f"UPDATE roles SET {sets} WHERE id = %(rid)s", {**fields, "rid": rid})
         if cur.rowcount == 0:
@@ -832,24 +870,32 @@ def patch_role(rid: str, body: RoleIn):
 
 
 class PresetIn(BaseModel):
-    preset: str = Field(pattern="^(original9|all)$")
+    preset: str = Field(pattern="^(p5|p10|all)$")
+
+
+def apply_preset(cur, name: str) -> int:
+    """Enable the preset's roles (1 slot each; "all" = every role at its roles.json count).
+    A role someone already holds is never switched off. Returns how many were kept on that way."""
+    counts = {r["id"]: r["count"] for r in json.loads((ROOT / "app" / "data" / "roles.json").read_text())["roles"]}
+    held = holders(cur)
+    cur.execute("SELECT id FROM roles")
+    skipped = 0
+    for (rid,) in ((r["id"],) for r in cur.fetchall()):
+        want = name == "all" or rid in PRESETS[name]
+        if not want and rid in held:
+            skipped += 1
+            continue
+        count = max(counts.get(rid, 1) if name == "all" else 1, held.get(rid, 0))  # never below its holders
+        cur.execute("UPDATE roles SET enabled = %s, count = CASE WHEN %s THEN %s ELSE count END WHERE id = %s",
+                    (want, want, count, rid))
+    return skipped
 
 
 @app.post("/api/admin/roles/preset", dependencies=[admin])
 def preset(body: PresetIn):
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
-        held = held_roles(cur)
-        cur.execute("SELECT id, enabled FROM roles")
-        skipped = 0
-        for r in cur.fetchall():
-            want = body.preset == "all" or r["id"] in ORIGINAL9
-            if not want and r["id"] in held:
-                skipped += 1
-                continue
-            if want != r["enabled"]:
-                cur.execute("UPDATE roles SET enabled = %s WHERE id = %s", (want, r["id"]))
-    return {"ok": True, "skipped": skipped}
+        return {"ok": True, "skipped": apply_preset(cur, body.preset)}
 
 
 @app.post("/api/admin/roles/reset", dependencies=[admin])
