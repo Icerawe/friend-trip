@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: trip-vote
+    name: friend-trip
     runtime: python
     plan: free
     buildCommand: pip install uv && uv sync --frozen --no-dev
@@ -18,6 +18,6 @@ services:
       - key: DB_NAME
         value: postgres
       - key: DB_SCHEMA
-        value: tripvote
+        value: friendtrip
       - key: ADMIN_KEY
         sync: false
