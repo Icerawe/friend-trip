@@ -19,5 +19,15 @@ services:
         value: postgres
       - key: DB_SCHEMA
         value: friendtrip
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        value: ap-southeast-1
+      - key: S3_BUCKET
+        value: friend-trip
       - key: ADMIN_KEY
         sync: false

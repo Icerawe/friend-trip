@@ -88,3 +88,48 @@ CREATE TABLE IF NOT EXISTS votes (
 ALTER TABLE roles DROP COLUMN IF EXISTS score;
 ALTER TABLE room  DROP COLUMN IF EXISTS target;
 ALTER TABLE polls DROP COLUMN IF EXISTS shown;
+
+-- ---------- คิดเงิน (bill) — one trip at a time; the admin wipes it at the end like polls ----------
+-- Money is stored in satang (int) so splits add up exactly.
+CREATE TABLE IF NOT EXISTS expenses (
+  id         serial PRIMARY KEY,
+  title      text NOT NULL,
+  amount     int  NOT NULL CHECK (amount > 0),
+  payer_id   uuid NOT NULL REFERENCES players(id),
+  split_mode text NOT NULL CHECK (split_mode IN ('equal', 'custom')),
+  note       text NOT NULL DEFAULT '',
+  created_by uuid REFERENCES players(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every share is stored as a number, also for 'equal', so the summary is a plain SUM.
+-- trip number: +1 every time the admin clears the bill (end of trip); receipt files are grouped by it
+ALTER TABLE room ADD COLUMN IF NOT EXISTS trip_id int NOT NULL DEFAULT 1;
+
+-- optional receipt photo, stored in S3 (app/storage.py); the row only keeps the object key
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS receipt_key  text;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS receipt_mime text;
+
+CREATE TABLE IF NOT EXISTS expense_shares (
+  expense_id int  NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  player_id  uuid NOT NULL REFERENCES players(id),
+  share      int  NOT NULL CHECK (share >= 0),
+  PRIMARY KEY (expense_id, player_id)
+);
+
+-- "ยืนยัน": the player checked the bill. Any change to the bill clears every row.
+CREATE TABLE IF NOT EXISTS bill_confirms (
+  player_id    uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  confirmed_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- "จ่ายแล้ว": one suggested transfer marked as paid. While any row exists the bill can't be edited,
+-- so the suggested transfers (and these amounts) stay the same.
+CREATE TABLE IF NOT EXISTS bill_payments (
+  from_id uuid NOT NULL REFERENCES players(id),
+  to_id   uuid NOT NULL REFERENCES players(id),
+  amount  int  NOT NULL,
+  paid_by uuid REFERENCES players(id) ON DELETE SET NULL,
+  paid_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (from_id, to_id)
+);
