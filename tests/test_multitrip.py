@@ -1,7 +1,7 @@
 """Multi-trip API tests: trip isolation, roles of owner / admin / player, core poll and bill flow.
 
 Runs against the real database in DB_SCHEMA, which must be a dev/test schema (never prod):
-    DB_SCHEMA=friendtrip_dev uv run pytest
+    DB_SCHEMA=friendtrip_uat uv run pytest
 Sign-in uses the DEV_LOGIN fake-LINE endpoint. Every trip a test creates is deleted at the end.
 """
 
@@ -15,8 +15,8 @@ os.environ["DEV_LOGIN"] = "1"  # before app.main is imported
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
-if not os.environ.get("DB_SCHEMA", "").endswith(("_dev", "_test")):
-    pytest.skip("DB_SCHEMA must end with _dev or _test", allow_module_level=True)
+if not os.environ.get("DB_SCHEMA", "").endswith(("_uat", "_dev", "_test")):
+    pytest.skip("DB_SCHEMA must end with _uat, _dev or _test", allow_module_level=True)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

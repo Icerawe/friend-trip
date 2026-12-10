@@ -1,8 +1,8 @@
 """Copy the single-room data (old schema) into a multi-trip schema as one trip, then verify it.
 
-    uv run python scripts/migrate_multitrip.py --target friendtrip_uat                 # dry run (rolled back)
-    uv run python scripts/migrate_multitrip.py --target friendtrip_uat --commit        # really write
-    uv run python scripts/migrate_multitrip.py --target friendtrip_uat --code abcd2345 --commit   # re-run
+    uv run python scripts/migrate_multitrip.py --target friendtrip_uat --target-bucket friend-trip-uat            # dry run
+    uv run python scripts/migrate_multitrip.py --target friendtrip_uat --target-bucket friend-trip-uat --commit   # write
+    ... --code abcd2345 --commit   # re-run: replaces that trip
 
 - The source schema (default: friendtrip) is read through a READ ONLY session: it is never changed.
 - The target schema gets app/schema.sql first (idempotent), so it can be new or already in use by other trips.
@@ -12,7 +12,11 @@
   Without --code a new invite code is generated and printed; pass it on the next run.
 - Player ids (uuid) are kept, so votes / bill rows keep pointing at the same people. Serial ids (polls,
   options, votes, expenses) get new values in the target and every reference is remapped, including
-  polls.reveal_order. Receipt files stay where they are in S3 (the row keeps its object key).
+  polls.reveal_order.
+- Receipt files are COPIED from --source-bucket (default friend-trip) to --target-bucket under the trip's own
+  key (receipts/trip=<code>/...), so the target app never points at, nor deletes, a file of the source.
+  Copy happens only with --commit, after every DB check passed; sizes are checked before the DB commit.
+  A dry run only checks that every source file exists.
 - Copied players have no LINE account yet: each claims their name once with their old PIN.
   The owner is claimed once with the old ADMIN_KEY (POST /api/t/{code}/claim-admin).
 See docs/spec/multi-trip.md.
@@ -20,10 +24,12 @@ See docs/spec/multi-trip.md.
 
 import argparse
 import os
+import posixpath
 import secrets
 import sys
 from collections import Counter
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 from dotenv import load_dotenv
@@ -33,6 +39,31 @@ from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"  # same as app/main.py
+BKK = ZoneInfo("Asia/Bangkok")
+
+
+def s3():
+    import boto3
+    from botocore.client import Config
+
+    return boto3.client(
+        "s3", endpoint_url=os.environ["S3_ENDPOINT_URL"], aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"], region_name=os.environ.get("S3_REGION", "ap-southeast-1"),
+        config=Config(signature_version="s3v4"),
+    )
+
+
+def obj_size(c, bucket: str, key: str) -> int | None:
+    try:
+        return c.head_object(Bucket=bucket, Key=key)["ContentLength"]
+    except Exception:
+        return None
+
+
+def new_receipt_key(code: str, bill_round: int, created_at, eid: int, old_key: str) -> str:
+    """Same layout as receipt_key() in app/main.py; keeps the old file name."""
+    dt = created_at.astimezone(BKK).strftime("%Y-%m-%d")
+    return f"receipts/trip={code}/round={bill_round}/dt={dt}/expense={eid}/{posixpath.basename(old_key)}"
 
 
 def connect(schema: str, readonly: bool) -> psycopg.Connection:
@@ -77,14 +108,18 @@ def read_source(src) -> dict:
     return d
 
 
-def delete_trip(cur, tid: int) -> None:
-    """Same order as DELETE /api/t/{code}: rows with composite player FKs before players."""
+def delete_trip(cur, tid: int) -> list[str]:
+    """Same order as DELETE /api/t/{code}: rows with composite player FKs before players.
+    Returns the trip's receipt keys (deleted from the target bucket after commit)."""
+    cur.execute("SELECT receipt_key FROM expenses WHERE trip_id = %s AND receipt_key IS NOT NULL", (tid,))
+    keys = [r["receipt_key"] for r in cur.fetchall()]
     for table in ("bill_payments", "bill_confirms", "expense_shares", "expenses", "polls"):
         cur.execute(sql.SQL("DELETE FROM {} WHERE trip_id = %s").format(sql.Identifier(table)), (tid,))
     cur.execute("DELETE FROM trips WHERE id = %s", (tid,))
+    return keys
 
 
-def copy(cur, d: dict, code: str, name: str) -> tuple[int, dict]:
+def copy(cur, d: dict, code: str, name: str) -> tuple[int, dict, list[tuple[str, str]]]:
     room = d["room"]
     cur.execute(
         """INSERT INTO trips (code, name, score_range, score_mode, bill_round)
@@ -107,7 +142,7 @@ def copy(cur, d: dict, code: str, name: str) -> tuple[int, dict]:
                VALUES (%s,%s,NULL,%s,%s,%s,%s,%s,%s)""",
             (p["id"], tid, p["name"], p["gender"], p["role_id"], p["flipped"], p["pin"], p["created_at"]),
         )
-    poll_map, opt_map, vote_map, exp_map = {}, {}, {}, {}
+    poll_map, opt_map, vote_map, exp_map, receipts = {}, {}, {}, {}, []
     for p in d["polls"]:
         cur.execute(
             """INSERT INTO polls (trip_id, title, status, tie_seed, leftover, created_at)
@@ -139,9 +174,13 @@ def copy(cur, d: dict, code: str, name: str) -> tuple[int, dict]:
                                      receipt_key, receipt_mime, created_at)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
             (tid, e["title"], e["amount"], e["payer_id"], e["split_mode"], e["note"], e["created_by"],
-             e["receipt_key"], e["receipt_mime"], e["created_at"]),
+             None, e["receipt_mime"], e["created_at"]),
         )
-        exp_map[e["id"]] = cur.fetchone()["id"]
+        eid = exp_map[e["id"]] = cur.fetchone()["id"]
+        if e["receipt_key"]:
+            key = new_receipt_key(code, room["trip_id"], e["created_at"], eid, e["receipt_key"])
+            cur.execute("UPDATE expenses SET receipt_key = %s WHERE id = %s", (key, eid))
+            receipts.append((e["receipt_key"], key))
     for s in d["expense_shares"]:
         cur.execute("INSERT INTO expense_shares (trip_id, expense_id, player_id, share) VALUES (%s,%s,%s,%s)",
                     (tid, exp_map[s["expense_id"]], s["player_id"], s["share"]))
@@ -153,10 +192,10 @@ def copy(cur, d: dict, code: str, name: str) -> tuple[int, dict]:
             "INSERT INTO bill_payments (trip_id, from_id, to_id, amount, paid_by, paid_at) VALUES (%s,%s,%s,%s,%s,%s)",
             (tid, b["from_id"], b["to_id"], b["amount"], b["paid_by"], b["paid_at"]),
         )
-    return tid, {"polls": poll_map, "options": opt_map, "votes": vote_map, "expenses": exp_map}
+    return tid, {"polls": poll_map, "options": opt_map, "votes": vote_map, "expenses": exp_map}, receipts
 
 
-def verify(cur, d: dict, tid: int, maps: dict) -> list[tuple[str, object, object]]:
+def verify(cur, d: dict, tid: int, maps: dict, code: str) -> list[tuple[str, object, object]]:
     """Every check returns (name, source value, target value). Compared as canonical, id-free values."""
     one = lambda q, *a: cur.execute(q, a).fetchall()  # noqa: E731
     pm, om, vm, em = maps["polls"], maps["options"], maps["votes"], maps["expenses"]
@@ -203,10 +242,14 @@ def verify(cur, d: dict, tid: int, maps: dict) -> list[tuple[str, object, object
     check("vote weight per option", dict(w), dict(wt))
 
     te = one("SELECT * FROM expenses WHERE trip_id = %s", tid)
-    ek = ("title", "amount", "split_mode", "note", "receipt_key", "receipt_mime")
+    ek = ("title", "amount", "split_mode", "note", "receipt_mime")
     check("expenses", sorted((em[e["id"]], str(e["payer_id"]), str(e["created_by"])) + tuple(e[k] for k in ek)
                              for e in d["expenses"]),
           sorted((e["id"], str(e["payer_id"]), str(e["created_by"])) + tuple(e[k] for k in ek) for e in te))
+    check("receipts (expense -> own key)",
+          sorted((em[e["id"]], new_receipt_key(code, room["trip_id"], e["created_at"], em[e["id"]], e["receipt_key"]))
+                 for e in d["expenses"] if e["receipt_key"]),
+          sorted((e["id"], e["receipt_key"]) for e in te if e["receipt_key"]))
     check("bill total (satang)", sum(e["amount"] for e in d["expenses"]), sum(e["amount"] for e in te))
     ts = one("SELECT * FROM expense_shares WHERE trip_id = %s", tid)
     check("expense_shares", sorted((em[s["expense_id"]], str(s["player_id"]), s["share"]) for s in d["expense_shares"]),
@@ -235,6 +278,8 @@ def main() -> int:
     ap.add_argument("--target", required=True, help="multi-trip schema to write, e.g. friendtrip_uat")
     ap.add_argument("--code", help="invite code of the trip; re-use the code of an earlier run to replace it")
     ap.add_argument("--name", default="ทริปป่วน", help="trip name (default: ทริปป่วน)")
+    ap.add_argument("--source-bucket", default="friend-trip", help="bucket of the source receipts (default: friend-trip)")
+    ap.add_argument("--target-bucket", help="bucket the target app uses (its S3_BUCKET); needed when there are receipts")
     ap.add_argument("--commit", action="store_true", help="write for real (default: dry run, rolled back)")
     a = ap.parse_args()
     load_dotenv(ROOT / ".env")
@@ -258,11 +303,20 @@ def main() -> int:
         old = cur.fetchone()
         if old:
             print(f"target {a.target}: trip {code} exists (id {old['id']}), replacing it")
-            delete_trip(cur, old["id"])
         elif a.code:
             print(f"target {a.target}: no trip {code} yet, creating it")
-        tid, maps = copy(cur, d, code, a.name)
-        results = verify(cur, d, tid, maps)
+        old_keys = delete_trip(cur, old["id"]) if old else []
+        tid, maps, receipts = copy(cur, d, code, a.name)
+        results = verify(cur, d, tid, maps, code)
+
+    client = None
+    if receipts:
+        if not a.target_bucket:
+            sys.exit(f"{len(receipts)} receipt file(s) to copy: pass --target-bucket (the target app's S3_BUCKET)")
+        client = s3()
+        src_sizes = {o: obj_size(client, a.source_bucket, o) for o, _ in receipts}
+        results.append((f"receipt files in {a.source_bucket}", len(receipts),
+                        sum(v is not None for v in src_sizes.values())))
 
     width = max(len(n) for n, _, _ in results)
     bad = 0
@@ -281,12 +335,34 @@ def main() -> int:
         return 1
     if not a.commit:
         tgt.rollback()
-        print(f"\nall checks passed. DRY RUN: rolled back. Write it with --commit --code {code}")
+        print(f"\nall checks passed. DRY RUN: rolled back. Write it with --commit --code {code}"
+              + (f" ({len(receipts)} receipt file(s) will be copied)" if receipts else ""))
         return 0
+    copied = []
+    for o, n in receipts:  # after every DB check, before the DB commit
+        body = client.get_object(Bucket=a.source_bucket, Key=o)
+        client.put_object(Bucket=a.target_bucket, Key=n, Body=body["Body"].read(), ContentType=body["ContentType"])
+        copied.append(n)
+        if obj_size(client, a.target_bucket, n) != src_sizes[o]:
+            tgt.rollback()
+            for k in copied:
+                client.delete_object(Bucket=a.target_bucket, Key=k)
+            print(f"\nreceipt copy {o} -> {a.target_bucket}/{n}: size differs. Rolled back, copies removed")
+            return 1
+    if receipts:
+        print(f"  OK  copied {len(receipts)} receipt file(s) {a.source_bucket} -> {a.target_bucket}")
     tgt.commit()
+    # the replaced trip's files: only this trip's own keys in the target bucket, never anything else
+    stale = [k for k in old_keys if k.startswith(f"receipts/trip={code}/") and k not in copied]
+    if stale and a.target_bucket:
+        client = client or s3()
+        for k in stale:
+            client.delete_object(Bucket=a.target_bucket, Key=k)
+        print(f"  removed {len(stale)} receipt file(s) of the replaced trip from {a.target_bucket}")
     print(f"\nall checks passed. COMMITTED trip {code} (id {tid}) into {a.target}")
     print(f"  link: /t/{code}   owner: open it, admin tab, enter the old ADMIN_KEY")
-    print(f"  re-run (replaces this trip): --target {a.target} --code {code} --commit")
+    tb = f" --target-bucket {a.target_bucket}" if a.target_bucket else ""
+    print(f"  re-run (replaces this trip): --target {a.target}{tb} --code {code} --commit")
     return 0
 
 

@@ -72,7 +72,7 @@
 - ฐานข้อมูลกันซ้ำอีกชั้นด้วย foreign key แบบ `(trip_id, player)` คนจ่ายเงินหรือคนหารบิลที่อยู่คนละทริปจึงบันทึกไม่ได้
 - การกดพร้อมกัน (เข้าทริป, โหวต, แก้บิล) จะ lock เฉพาะทริปนั้น ทริปอื่นไม่ต้องรอ
 - รูปใบเสร็จเก็บไว้ที่ `receipts/trip={รหัส}/round={รอบบิล}/…` (รอบบิลเพิ่มขึ้นทุกครั้งที่ล้างบิล)
-- ทดสอบใน `tests/test_multitrip.py` (รันได้เฉพาะ schema ที่ลงท้ายด้วย `_dev` หรือ `_test`)
+- ทดสอบใน `tests/test_multitrip.py` (รันได้เฉพาะ schema ที่ลงท้ายด้วย `_uat`, `_dev` หรือ `_test`)
 
 ## ตั้งค่า (env)
 
@@ -82,7 +82,15 @@
 | `LIFF_ID` | LIFF app ID ที่ frontend ใช้ |
 | `ADMIN_KEY` | รหัสแอดมินเดิม ใช้ครั้งเดียวตอนรับเป็นเจ้าของทริปแรก |
 | `DEV_LOGIN` | `1` = เข้าสู่ระบบด้วยชื่อโดยไม่ผ่าน LINE ใช้ตอน dev และตอนเทสในเครื่องเท่านั้น **ห้ามตั้งบน Render** |
-| `DB_SCHEMA` | ตอน dev ใช้ `friendtrip_dev` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
+| `DB_SCHEMA` | prod `friendtrip_v2` (หลังสลับ) / uat `friendtrip_uat` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
+| `S3_BUCKET` | prod `friend-trip` / uat `friend-trip-uat` ห้ามใช้ร่วมกัน เพราะลบบิลหรือทริปใน uat จะลบไฟล์ใน bucket ด้วย |
+
+### Environment
+
+มีแค่ 2 ชุด: **prod** (branch `main`) และ **uat** (branch `uat`) ไม่มี dev แยก
+- งานใหม่แตก branch จาก `uat` แล้ว merge กลับเข้า `uat` ก่อน ผ่านแล้วค่อย merge `uat` เข้า `main`
+- ตอน dev ในเครื่องใช้ค่าของ uat ทั้งหมด (`DB_SCHEMA`, `S3_BUCKET`, `LIFF_ID`) บวก `DEV_LOGIN=1`
+- uat มี LIFF app ของตัวเอง ("Friend Trip (uat)") ที่ Endpoint URL ชี้ไป service uat บน Render อยู่ใน LINE Login channel เดียวกับ prod
 
 ## ย้ายข้อมูลและสลับขึ้น prod
 
@@ -91,15 +99,16 @@
 - เขียนลง schema ใหม่เป็นทริป 1 ทริป แล้วตรวจทุกตาราง: จำนวนแถว ยอดบิล ยอดคงเหลือรายคน และคะแนนโหวตต่อตัวเลือก
 - ค่าเริ่มต้นเป็น dry run (rollback ทิ้ง) จะบันทึกจริงต้องใส่ `--commit` และถ้าตรวจไม่ผ่านจะไม่บันทึกเลย
 - ส่ง `--code` เดิมเข้าไป จะลบทริปนั้นแล้วเขียนใหม่ จึงรันซ้ำได้
+- รูปใบเสร็จถูก **copy** จาก `--source-bucket` (ค่าเริ่มต้น `friend-trip`) ไป `--target-bucket` ใต้ key ของทริปใหม่ (`receipts/trip={รหัส}/…`) ทริปที่ย้ายแล้วจึงไม่อ้างหรือลบไฟล์ของต้นทาง copy เฉพาะตอน `--commit` หลังตรวจ DB ผ่าน และเช็กขนาดไฟล์ก่อน commit DB
 
 ```bash
-uv run python scripts/migrate_multitrip.py --target friendtrip_v2                          # ซ้อม (dry run)
-uv run python scripts/migrate_multitrip.py --target friendtrip_v2 --code <code> --commit   # เขียนจริง / เขียนทับรอบก่อน
+uv run python scripts/migrate_multitrip.py --target friendtrip_uat --target-bucket friend-trip-uat                          # ซ้อม (dry run)
+uv run python scripts/migrate_multitrip.py --target friendtrip_uat --target-bucket friend-trip-uat --code <code> --commit   # เขียนจริง / เขียนทับรอบก่อน
 ```
 
 ขั้นตอนวันสลับ (เลือกช่วงที่ไม่มีใครเล่นอยู่)
-1. ซ้อมกับ UAT: `--target friendtrip_uat --commit` แล้วเปิดลิงก์ในไลน์ ลองกด "ฉันคือ…" และรับเป็นเจ้าของทริปด้วย `ADMIN_KEY`
-2. รันจริง: `--target friendtrip_v2 --commit` แล้วจดรหัสทริปไว้
+1. ซ้อมกับ UAT: `--target friendtrip_uat --target-bucket friend-trip-uat --commit` แล้วเปิดลิงก์ในไลน์ ลองกด "ฉันคือ…" และรับเป็นเจ้าของทริปด้วย `ADMIN_KEY`
+2. รันจริง: `--target friendtrip_v2 --target-bucket friend-trip --commit` แล้วจดรหัสทริปไว้ (copy ภายใน bucket เดิม ไฟล์เดิมยังอยู่ให้ rollback)
 3. Render prod: ตั้ง `DB_SCHEMA=friendtrip_v2`, `LINE_CHANNEL_ID` และ `LIFF_ID` ของ prod แล้ว merge เข้า `main`
 4. LINE Developers: กด **Publish** channel (ย้อนกลับไม่ได้)
 5. ส่งลิงก์ `https://liff.line.me/{LIFF_ID}/t/{รหัส}` เข้ากลุ่มเดิม ให้ทุกคนกด "ฉันคือ…" ด้วย PIN เดิม
