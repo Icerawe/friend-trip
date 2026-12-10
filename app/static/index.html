@@ -40,6 +40,12 @@ p{margin:0}
 .brand img{width:64px;height:68px;object-fit:contain;flex:none}
 .brand h1{font-size:30px}
 .brand p{color:var(--muted);font-size:14px}
+.brand a{display:block;flex:none}
+.me{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;max-width:40%}
+.me img{width:32px;height:32px;border-radius:50%;border:2px solid var(--ink);object-fit:cover}
+.me span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me[hidden]{display:none}
+.tabs[hidden]{display:none}
 .tabs{display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap}
 .tab{flex:1 1 0;min-width:96px;font:700 15px var(--display);padding:10px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s}
 .tab[aria-selected="true"]{background:var(--sun)}
@@ -52,13 +58,14 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 </style>
 <header class="top">
   <div class="brand">
-    <img src="images/mystery.webp" alt="">
-    <div>
-      <h1>ทริปป่วน</h1>
-      <p>โหวตลับประจำทริป หารเงินไม่มีใครเบี้ยว</p>
+    <a href="/" aria-label="ทริปของฉัน"><img src="/images/mystery.webp" alt=""></a>
+    <div style="flex:1;min-width:0">
+      <h1 id="hTitle">ทริปป่วน</h1>
+      <p id="hSub">โหวตลับประจำทริป หารเงินไม่มีใครเบี้ยว</p>
     </div>
+    <span class="me" id="hUser" hidden></span>
   </div>
-  <nav class="tabs" role="tablist" aria-label="หน้าจอ">
+  <nav class="tabs" id="tabs" role="tablist" aria-label="หน้าจอ" hidden>
     <button class="tab" role="tab" id="t-play" data-tab="play" aria-selected="true">โหวต</button>
     <button class="tab" role="tab" id="t-bill" data-tab="bill" aria-selected="false">คิดเงิน</button>
     <button class="tab ico" role="tab" id="t-rule" data-tab="rule" aria-selected="false" aria-label="กติกา" title="กติกา"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
@@ -110,6 +117,7 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .plist{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <main>
+<section class="view" id="v-home" hidden></section>
 <section class="view" id="v-admin" hidden aria-labelledby="t-admin"></section>
 
 <style>
@@ -258,26 +266,32 @@ button.who[data-login]{font-size:16px;padding:8px 16px;min-height:44px}
 var $=function(s,r){return (r||document).querySelector(s)};
 var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var rnd=function(n){return Math.floor(Math.random()*n)};
-var img=function(id,g){return 'images/'+id+'_'+g+'.webp'};
+var img=function(id,g){return '/images/'+id+'_'+g+'.webp'};
 var sgn=function(n){return (n>0?'+':'')+n};
 function thDate(iso){try{return new Date(iso+'T00:00:00+07:00').toLocaleDateString('th-TH',{day:'numeric',month:'short',timeZone:'Asia/Bangkok'})}catch(e){return iso}}
 var POLL_MS=3000;
 
+/* the page is either home (/) or one trip (/t/{code}); every trip API call goes under T */
+var pm=location.pathname.match(/^\/t\/([a-z0-9]+)\/?$/);
+var CODE=pm?pm[1]:null,T=CODE?'/api/t/'+CODE:'';
+var CFG={liff_id:'',dev_login:false},USER=null,LIFF=null;
 /* S = last server state, L = local UI state */
 var S=null,L={tab:'play',histOpen:{},pending:null,confirming:false,
-  key:localStorage.getItem('tv_admin')||'',lastShown:-1,confettiDone:false,raw:'',dirty:false,busy:false};
+  lastShown:-1,confettiDone:false,raw:'',dirty:false,busy:false};
 
 /* ---------- server ---------- */
 /* the status bar only appears for something worth saying: errors, uploads */
 function setStatus(t,bad){var s=$('#status');s.hidden=!t;s.textContent=t||'';s.className='demo'+(bad?' bad':'')}
 function api(method,path,body,raw){
-  var h={};if(L.key)h['X-Admin-Key']=L.key;
+  var h={};
   var opt={method:method,headers:h,credentials:'same-origin'};
   if(raw){h['Content-Type']=raw.type;opt.body=raw}
   else if(body!==undefined){h['Content-Type']='application/json';opt.body=JSON.stringify(body)}
   return fetch(path,opt).then(function(r){
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok){var m=typeof j.detail==='string'?j.detail:'เกิดข้อผิดพลาด ('+r.status+')';throw new Error(m)}
+      if(!r.ok){var m=typeof j.detail==='string'?j.detail:'เกิดข้อผิดพลาด ('+r.status+')';
+        if(r.status===401&&path.indexOf('/api/auth/')!==0&&path!=='/api/me')relogin();
+        var er=new Error(m);er.status=r.status;throw er}
       return j;
     });
   });
@@ -287,18 +301,20 @@ function act(method,path,body,raw){
     .catch(function(e){setStatus(e.message,true);L.errUntil=Date.now()+4000;poll(true);throw e});
 }
 function poll(force){
-  return api('GET','/api/state').then(function(j){
+  return api('GET',T+'/state').then(function(j){
     var raw=JSON.stringify(j);
     if(!(L.errUntil>Date.now()))setStatus('');
     if(L.tab==='bill')loadBill();
     if(raw===L.raw&&!force)return;
-    L.raw=raw;S=j;
+    L.raw=raw;S=j;tripHeader();
     var hid=S.history.length?S.history[0].id:null;
     if(L.latestId===undefined)L.latestId=hid;                       /* what was already closed when the page opened */
     else if(hid!==L.latestId){L.latestId=hid;L.celebrate=hid}  /* a poll just closed */
     if(editing()){L.dirty=true;return}
     render();
-  }).catch(function(e){setStatus('ต่อเซิร์ฟเวอร์ไม่ได้: '+e.message,true)});
+  }).catch(function(e){
+    if(e.status===404){stopPolling();fatal(e.message,true);return}
+    if(e.status!==401)setStatus('ต่อเซิร์ฟเวอร์ไม่ได้: '+e.message,true)});
 }
 /* don't wipe a field the user is typing in */
 function editing(){var a=document.activeElement;return a&&a.closest&&a.closest('main')&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&a.type!=='radio'&&a.type!=='checkbox'&&a.type!=='file'}
@@ -312,7 +328,7 @@ function pairName(r){return r.name_m===r.name_f?r.name_m:r.name_m+' / '+r.name_f
 function hasVoted(P,id){return !!P&&P.voted.indexOf(id)>=0}
 function votedCount(){var P=S.current;return P?S.players.filter(function(p){return hasVoted(P,p.id)}).length:0}
 function totalSlots(){return S.roles.reduce(function(a,r){return a+(r.enabled?Math.max(0,r.count):0)},0)}
-function isAdmin(){return !!(S&&S.admin)}
+function isAdmin(){return !!(S&&S.is_admin)}
 function fixedScores(){return S.score_mode==='fixed'}
 function optIdx(P,id){for(var i=0;i<P.options.length;i++)if(P.options[i].id===id)return i;return -1}
 function totals(P,list){
@@ -382,9 +398,12 @@ function pollAdminHtml(){
 function renderAdmin(){
   var v=$('#v-admin');
   if(!isAdmin()){
-    v.innerHTML='<section class="card" style="max-width:480px;margin:16px auto 0"><h2>เข้าโหมดแอดมิน</h2>'
-      +'<label class="fld" for="aKey" style="display:grid;gap:6px">รหัสแอดมิน<input class="in" id="aKey" type="password" autocomplete="current-password"></label>'
-      +'<div class="row"><button class="btn primary" id="bKey">เข้าใช้</button></div><p class="note" id="keyErr" role="alert"></p></section>';
+    v.innerHTML='<section class="card" style="max-width:480px;margin:16px auto 0"><h2>เฉพาะแอดมิน</h2>'
+      +'<p class="note" style="margin:0">หน้านี้ใช้ได้เฉพาะแอดมินของทริป เจ้าของทริปตั้งคุณเป็นแอดมินได้ (คุณต้องเข้าทริปก่อน)</p>'
+      +'<details style="margin-top:12px"><summary class="note">มีรหัสแอดมินจากระบบเดิม?</summary>'
+      +'<label class="fld" for="aKey" style="display:grid;gap:6px;margin-top:8px">รหัสแอดมินเดิม<input class="in" id="aKey" type="password" autocomplete="off"></label>'
+      +'<div class="row"><button class="btn primary" id="bKey">รับเป็นเจ้าของทริป</button></div>'
+      +'<p class="note">ใช้ได้ครั้งเดียว กับทริปที่ย้ายมาจากระบบเดิมและยังไม่มีเจ้าของ</p><p class="note" id="keyErr" role="alert"></p></details></section>';
     return;
   }
   var A=S.admin,held=function(id){return A.held.indexOf(id)>=0},P=S.current;
@@ -401,15 +420,17 @@ function renderAdmin(){
   }).join('');
   var n=S.players.length,tot=totalSlots(),sn,snc='note';
   if(!S.free_slots){sn='ช่องบทบาทเต็มแล้ว เพิ่มคนได้อีกต้องเพิ่มจำนวนบทบาท';snc='note warn'}
-  else sn='รับได้อีก '+S.free_slots+' คน';
+  else sn='รับได้อีก '+Math.min(S.free_slots,S.max_players-n)+' คน';
+  if(n>=S.max_players){sn='ทริปเต็มแล้ว ('+S.max_players+' คน)';snc='note warn'}
   var plist=n?S.players.map(function(p){
     var me=S.me&&S.me.id===p.id,vd=P&&P.status==='open'&&hasVoted(P,p.id);
     return '<span class="chip'+(vd?' ok':'')+'">'+esc(p.name)+(me?' (คุณ)':'')+(P&&P.status==='open'?' · '+(vd?'โหวตแล้ว':'ยังไม่โหวต'):'')
-      +(!(P&&P.status==='reveal')?'<button class="x" data-kick="'+esc(p.id)+'" data-name="'+esc(p.name)+'" aria-label="เอา '+esc(p.name)+' ออกจากห้อง">✕</button>':'')+'</span>';
-  }).join(''):'<p class="note">ยังไม่มีใครเข้าห้อง</p>';
+      +(!(P&&P.status==='reveal')?'<button class="x" data-kick="'+esc(p.id)+'" data-name="'+esc(p.name)+'" aria-label="เอา '+esc(p.name)+' ออกจากทริป">✕</button>':'')+'</span>';
+  }).join(''):'<p class="note">ยังไม่มีใครเข้าทริป</p>';
   v.innerHTML=
-   '<div class="grid2"><section class="card"><h2>ห้องและตัวละคร</h2>'
-   +'<div class="stats"><div><b>'+n+'</b><span>เข้าห้องแล้ว</span></div><div><b>'+tot+'</b><span>ช่องบทบาท</span></div><div><b>'+S.free_slots+'</b><span>ช่องว่าง</span></div></div>'
+   inviteHtml()
+   +'<div class="grid2"><section class="card"><h2>ทริปและตัวละคร</h2>'
+   +'<div class="stats"><div><b>'+n+'/'+S.max_players+'</b><span>เข้าทริปแล้ว</span></div><div><b>'+tot+'</b><span>ช่องบทบาท</span></div><div><b>'+S.free_slots+'</b><span>ช่องว่าง</span></div></div>'
    +'<p class="'+snc+'">'+esc(sn)+'</p>'
    +'<div class="fld" style="display:grid;gap:6px;margin-top:12px">คะแนนบทบาท<div class="plist" role="radiogroup" aria-label="วิธีให้คะแนนบทบาท">'
    +[['fixed','กำหนดคะแนนเอง'],['random','สุ่มทุกวัน']].map(function(m){var on=S.score_mode===m[0];return '<label class="chip'+(on?' ok':'')+'"><input type="radio" name="scoreMode" value="'+m[0]+'"'+(on?' checked':'')+(busyPoll?' disabled':'')+'> '+m[1]+'</label>'}).join('')
@@ -420,36 +441,75 @@ function renderAdmin(){
    +(fixedScores()?'<p class="note">แต่ละบทบาทใช้คะแนนที่ตั้งไว้ในการ์ดตัวละครตลอดทริป</p>':'<p class="note">ทุกเที่ยงคืนแต่ละบทบาทได้คะแนนสุ่ม −'+(S.score_range-Math.floor(S.score_range/2))+' ถึง +'+S.score_range+' ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเดิมต่ออีกวัน แก้ช่วงตอนไม่มีเรื่องค้าง คะแนนวันนี้สุ่มใหม่ทันที</p>')
    +'<div class="row"><button class="btn ghost" id="bResetRoles"'+(busyPoll?' disabled':'')+'>รีเซ็ตบทบาท</button><button class="btn ghost" id="bResetPolls">ล้างโหวตทั้งหมด (จบทริป)</button><button class="btn ghost" id="bResetBill">ล้างบิล (จบทริป)</button></div>'
    +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะรีเซ็ตบทบาทได้':'รีเซ็ตแล้วทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่ ผลโหวตเรื่องเก่ายังเก็บไว้')+'</p>'
-   +'<p class="note">ลิงก์ให้เพื่อน: <b>'+esc(location.origin+'/')+'</b> · <button class="btn ghost" id="bLogout" style="padding:2px 10px;font-size:13px">ออกจากโหมดแอดมิน</button></p></section>'
+   +'</section>'
    +pollAdminHtml()+'</div>'
-   +'<section class="card"><h2>ผู้เล่นในห้อง</h2><div class="plist">'+plist+'</div></section>'
+   +'<section class="card"><h2>ผู้เล่นในทริป</h2><div class="plist">'+plist+'</div></section>'
    +'<section class="card"><h2>ตัวละคร</h2><p class="note" style="margin:-4px 0 4px">'+(fixedScores()?'คะแนนของแต่ละบทบาทใช้ตามที่ตั้งไว้ในแต่ละแถว (แก้ได้ตอนไม่มีเรื่องเปิดโหวต)':'คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน (ตั้งช่วงได้ที่การ์ดห้อง)')+' ใครโหวตตัวเลือกไหน คะแนนบทบาทจะบวกเข้าตัวเลือกนั้น อาชีพที่ปิดจะไม่ถูกสุ่มและไม่โชว์ให้ผู้เล่นเห็น แก้แล้วบันทึกทันทีเมื่อออกจากช่อง</p>'
-   +roles+'</section>';
+   +roles+'</section>'+tripAdminHtml();
+}
+function inviteUrl(){return CFG.liff_id?'https://liff.line.me/'+CFG.liff_id+'/t/'+CODE:location.origin+'/t/'+CODE}
+function inviteHtml(){
+  var canShare=LIFF&&LIFF.isApiAvailable&&LIFF.isApiAvailable('shareTargetPicker');
+  return '<section class="card"><h2>ชวนเพื่อนเข้าทริป</h2>'
+    +'<p class="note" style="margin:0 0 8px">ใครมีลิงก์ก็เข้าทริปได้ ส่งเฉพาะในกลุ่มนะ · เข้าแล้ว '+S.players.length+'/'+S.max_players+' คน</p>'
+    +'<input class="in" id="inviteUrl" readonly value="'+esc(inviteUrl())+'" aria-label="ลิงก์ชวนเข้าทริป">'
+    +'<div class="row">'+(canShare?'<button class="btn primary" id="bShare">ส่งคำเชิญในไลน์</button>':'')
+    +'<button class="btn'+(canShare?'':' primary')+'" id="bCopyLink">คัดลอกลิงก์</button></div></section>';
+}
+function tripAdminHtml(){
+  var A=S.admin,own=S.is_owner;
+  var admins=A.admins.map(function(a){
+    return '<span class="chip">'+esc(a.name)+(a.role==='owner'?' (เจ้าของ)':'')
+      +(own&&a.role!=='owner'?'<button class="x" data-demote="'+esc(a.user_id)+'" data-name="'+esc(a.name)+'" aria-label="ถอด '+esc(a.name)+' จากแอดมิน">✕</button>':'')+'</span>';
+  }).join('');
+  var h='<section class="card"><h2>ตั้งค่าทริป</h2>'
+    +'<label class="fld" for="tripName" style="display:grid;gap:6px">ชื่อทริป<input class="in" id="tripName" maxlength="60" value="'+esc(S.trip.name)+'"></label>'
+    +'<p class="fld" style="margin-top:14px">แอดมิน</p><div class="plist">'+admins+'</div>';
+  if(own){
+    h+=A.promotable.length
+      ?'<p class="note">แตะชื่อเพื่อนเพื่อตั้งเป็นแอดมิน</p><div class="plist">'+A.promotable.map(function(p){return '<button class="who" data-promote="'+esc(p.user_id)+'" data-name="'+esc(p.name)+'" style="cursor:pointer">+ '+esc(p.name)+'</button>'}).join('')+'</div>'
+      :'<p class="note">เพื่อนที่เข้าทริปแล้วจะขึ้นที่นี่ ให้ตั้งเป็นแอดมินได้</p>';
+    h+='<div class="row" style="margin-top:18px"><button class="btn ghost" id="bDelTrip" style="color:var(--tomato);border-color:var(--tomato)">ลบทริปนี้</button></div>'
+      +'<p class="note">ลบแล้วผู้เล่น เรื่องโหวต บิล และรูปใบเสร็จหายทั้งหมด กู้คืนไม่ได้</p>';
+  }
+  return h+'</section>';
 }
 function tryKey(k){
-  L.key=k;
-  return api('GET','/api/admin/check').then(function(){localStorage.setItem('tv_admin',k);return poll(true)})
-    .catch(function(e){L.key='';var er=$('#keyErr');if(er){er.textContent=e.message;er.className='note warn'}});
+  return api('POST',T+'/claim-admin',{key:k}).then(function(){return poll(true)})
+    .catch(function(e){var er=$('#keyErr');if(er){er.textContent=e.message;er.className='note warn'}});
+}
+function copyText(txt,btn){
+  var done=function(){if(btn)btn.textContent='คัดลอกแล้ว'};
+  try{navigator.clipboard.writeText(txt).then(done,function(){var i=$('#inviteUrl');if(i){i.focus();i.select()}})}catch(e){}
 }
 function pid(){return S.current&&S.current.id}
 $('#v-admin').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;
   if(b.id==='bKey'){tryKey($('#aKey').value);return}
-  if(b.id==='bLogout'){localStorage.removeItem('tv_admin');L.key='';setTab('play');poll(true);return}
-  if(b.id==='bResetPolls'){if(confirm('ล้างโหวตทั้งหมด? ทุกเรื่อง ผลโหวต และประวัติจะถูกลบถาวร (ผู้เล่นและบทบาทยังอยู่)')&&confirm('ยืนยันอีกครั้ง: ลบประวัติโหวตทั้งหมด ย้อนกลับไม่ได้'))act('POST','/api/admin/polls/reset');return}
-  if(b.id==='bResetBill'){api('GET','/api/bill').then(function(B){
-    if(confirm('ล้างบิล? '+B.expenses.length+' รายการ รวม '+baht(B.total)+' บาท จะถูกลบถาวร')&&confirm('ยืนยันอีกครั้ง: ลบบิลทั้งหมด ย้อนกลับไม่ได้'))act('POST','/api/admin/bill/reset').then(function(){L.bill=null;L.billRaw='';L.bf=null})});return}
-  if(b.id==='bResetRoles'){if(confirm('รีเซ็ตบทบาท? ทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่'))act('POST','/api/admin/roles/reset');return}
+  if(b.id==='bCopyLink'){copyText(inviteUrl(),b);return}
+  if(b.id==='bShare'){
+    LIFF.shareTargetPicker([{type:'text',text:'มาเข้าทริป "'+S.trip.name+'" กันใน ทริปป่วน\n'+inviteUrl()}])
+      .then(function(r){if(r)setStatus('ส่งคำเชิญแล้ว')}).catch(function(e){setStatus('ส่งไม่ได้: '+e.message,true)});return}
+  if(b.dataset.promote){if(confirm('ตั้ง '+b.dataset.name+' เป็นแอดมิน? จะจัดการเรื่องโหวต บทบาท และบิลได้'))act('POST',T+'/admins',{user_id:b.dataset.promote});return}
+  if(b.dataset.demote){if(confirm('ถอด '+b.dataset.name+' จากแอดมิน?'))act('DELETE',T+'/admins/'+b.dataset.demote);return}
+  if(b.id==='bDelTrip'){
+    var c=prompt('ลบทริป "'+S.trip.name+'" ถาวร? พิมพ์รหัสทริป '+CODE+' เพื่อยืนยัน');
+    if(c==null)return;
+    api('DELETE',T,{confirm:c.trim()}).then(function(){location.href='/'}).catch(function(e){setStatus(e.message,true);L.errUntil=Date.now()+4000});return}
+  if(b.id==='bResetPolls'){if(confirm('ล้างโหวตทั้งหมด? ทุกเรื่อง ผลโหวต และประวัติจะถูกลบถาวร (ผู้เล่นและบทบาทยังอยู่)')&&confirm('ยืนยันอีกครั้ง: ลบประวัติโหวตทั้งหมด ย้อนกลับไม่ได้'))act('POST',T+'/polls/reset');return}
+  if(b.id==='bResetBill'){api('GET',T+'/bill').then(function(B){
+    if(confirm('ล้างบิล? '+B.expenses.length+' รายการ รวม '+baht(B.total)+' บาท จะถูกลบถาวร')&&confirm('ยืนยันอีกครั้ง: ลบบิลทั้งหมด ย้อนกลับไม่ได้'))act('POST',T+'/bill/reset').then(function(){L.bill=null;L.billRaw='';L.bf=null})});return}
+  if(b.id==='bResetRoles'){if(confirm('รีเซ็ตบทบาท? ทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่'))act('POST',T+'/roles/reset');return}
   if(b.id==='bNewPoll'){var t=$('#pollTitle').value.trim();if(!t){setStatus('ใส่หัวข้อก่อน',true);L.errUntil=Date.now()+3000;return}
-    act('POST','/api/admin/polls',{title:t}).then(function(j){
-      return act('POST','/api/admin/polls/'+j.id+'/options',{name:'ตัวเลือก 1'}).then(function(){return act('POST','/api/admin/polls/'+j.id+'/options',{name:'ตัวเลือก 2'})});
+    act('POST',T+'/polls',{title:t}).then(function(j){
+      return act('POST',T+'/polls/'+j.id+'/options',{name:'ตัวเลือก 1'}).then(function(){return act('POST',T+'/polls/'+j.id+'/options',{name:'ตัวเลือก 2'})});
     });return}
-  if(b.id==='bOpenPoll'){act('POST','/api/admin/polls/'+pid()+'/open');return}
-  if(b.id==='bDelPoll'){if(confirm('ลบเรื่องนี้?'))act('DELETE','/api/admin/polls/'+pid());return}
-  if(b.id==='bClosePoll'){if(confirm('ปิดโหวตตอนนี้? คนที่ยังไม่โหวตจะไม่ถูกนับ'))act('POST','/api/admin/polls/'+pid()+'/close');return}
-  if(b.id==='bAdd'){act('POST','/api/admin/polls/'+pid()+'/options',{name:'ตัวเลือก '+(S.current.options.length+1)});return}
-  if(b.dataset.del){act('DELETE','/api/admin/options/'+b.dataset.del);return}
-  if(b.dataset.kick){if(confirm('เอา '+b.dataset.name+' ออกจากห้อง? บทบาทของเขาจะกลับไปให้สุ่มใหม่'))act('DELETE','/api/admin/players/'+b.dataset.kick);return}
+  if(b.id==='bOpenPoll'){act('POST',T+'/polls/'+pid()+'/open');return}
+  if(b.id==='bDelPoll'){if(confirm('ลบเรื่องนี้?'))act('DELETE',T+'/polls/'+pid());return}
+  if(b.id==='bClosePoll'){if(confirm('ปิดโหวตตอนนี้? คนที่ยังไม่โหวตจะไม่ถูกนับ'))act('POST',T+'/polls/'+pid()+'/close');return}
+  if(b.id==='bAdd'){act('POST',T+'/polls/'+pid()+'/options',{name:'ตัวเลือก '+(S.current.options.length+1)});return}
+  if(b.dataset.del){act('DELETE',T+'/options/'+b.dataset.del);return}
+  if(b.dataset.kick){if(confirm('เอา '+b.dataset.name+' ออกจากทริป? บทบาทของเขาจะกลับไปให้สุ่มใหม่'))act('DELETE',T+'/players/'+b.dataset.kick);return}
 });
 $('#v-admin').addEventListener('keydown',function(e){
   if(e.key!=='Enter')return;
@@ -458,19 +518,20 @@ $('#v-admin').addEventListener('keydown',function(e){
 });
 $('#v-admin').addEventListener('change',function(e){
   var t=e.target;
-  if(t.name==='scoreMode'){act('PUT','/api/admin/room',{score_mode:t.value});return}
+  if(t.name==='scoreMode'){act('PATCH',T,{score_mode:t.value});return}
   if(t.id==='scoreRange'){var sr=parseInt(t.value,10);
     if(!(sr>=1&&sr<=20)){render();return}
-    act('PUT','/api/admin/room',{score_range:sr});return}
-  if(t.id==='pollName'){var pt=t.value.trim();if(pt)act('PATCH','/api/admin/polls/'+t.dataset.poll,{title:pt});return}
-  if(t.dataset.o){var nm=t.value.trim();if(nm)act('PATCH','/api/admin/options/'+t.dataset.o,{name:nm});return}
+    act('PATCH',T,{score_range:sr});return}
+  if(t.id==='tripName'){var tn=t.value.trim();if(tn&&tn!==S.trip.name)act('PATCH',T,{name:tn});return}
+  if(t.id==='pollName'){var pt=t.value.trim();if(pt)act('PATCH',T+'/polls/'+t.dataset.poll,{title:pt});return}
+  if(t.dataset.o){var nm=t.value.trim();if(nm)act('PATCH',T+'/options/'+t.dataset.o,{name:nm});return}
   if(t.dataset.up&&t.files&&t.files[0]){uploadPhoto(t.files[0],t.dataset.up);return}
   var row=t.closest('.rrow');if(!row)return;
   var k=t.dataset.k,body={};
   if(k==='enabled')body.enabled=t.checked;
   else if(k==='count'||k==='fixed_score'){var x=parseInt(t.value,10);if(isNaN(x))return;body[k]=x}
   else{var s=t.value.trim();if(!s)return;body[k]=s}
-  act('PATCH','/api/admin/roles/'+encodeURIComponent(row.dataset.r),body);
+  act('PATCH',T+'/roles/'+encodeURIComponent(row.dataset.r),body);
 });
 /* shrink to <=max px wide JPEG in the browser, then cb(blob) */
 function shrink(file,max,cb){
@@ -485,7 +546,7 @@ function shrink(file,max,cb){
 }
 function uploadPhoto(file,id){
   setStatus('กำลังอัปโหลดรูป…');
-  shrink(file,800,function(blob){act('PUT','/api/admin/options/'+id+'/photo',undefined,blob)});
+  shrink(file,800,function(blob){act('PUT',T+'/options/'+id+'/photo',undefined,blob)});
 }
 
 /* ---------- pictures ---------- */
@@ -499,7 +560,7 @@ function photoHtml(o){
 function roleCard(me){
   var r=R(me.role_id);
   return '<div class="stage"><div class="flip'+(me.flipped?' on':'')+'" id="flip" role="button" tabindex="0" aria-label="แตะเพื่อเปิดบทบาท">'
-    +'<div class="face back"><img src="images/mystery.webp" alt=""><b>แตะเพื่อเปิดบทบาทของคุณ</b><span>เห็นคนเดียว ห้ามบอกใคร</span></div>'
+    +'<div class="face back"><img src="/images/mystery.webp" alt=""><b>แตะเพื่อเปิดบทบาทของคุณ</b><span>เห็นคนเดียว ห้ามบอกใคร</span></div>'
     +'<div class="face front"><img loading="lazy" decoding="async" src="'+img(r.id,me.gender)+'" alt=""><span class="chip">'+(me.gender==='f'?'ฝั่งหญิง':'ฝั่งชาย')+'</span>'
     +'<h2>'+esc(roleName(me))+'</h2><p class="duty">'+esc(r.duty)+'</p>'
     +'<span class="chip '+(r.score<0?'neg':'pos')+'" style="font-size:18px;padding:4px 16px">คะแนนโหวต'+(fixedScores()?'':'วันนี้')+' '+sgn(r.score)+'</span>'
@@ -523,7 +584,7 @@ function introHtml(){
     +'<p class="sub">ตัวเลขใต้รูปคือคะแนน'+(fixedScores()?'ของแต่ละบทบาท':'ของวันที่ '+esc(thDate(S.score_day)))+' ยิ่งมาก เสียงยิ่งดัง</p>'
     +'<div class="row" style="justify-content:center"><button class="btn" data-tab="play">เข้าใจแล้ว ไปโหวต</button></div></section>'
     +'<section class="card"><h2>กติกา</h2><ol class="rules">'
-    +'<li><span>ใส่ชื่อเล่น เลือกสไตล์ชายหรือหญิง แล้วระบบสุ่มบทบาทให้ ไม่มีสิทธิ์เลือก</span></li>'
+    +'<li><span>เปิดลิงก์ทริปในไลน์ ใส่ชื่อเล่น เลือกสไตล์ชายหรือหญิง แล้วระบบสุ่มบทบาทให้ ไม่มีสิทธิ์เลือก</span></li>'
     +'<li><span>'+(fixedScores()?'คะแนนของแต่ละบทบาทคงที่ทั้งทริป นั่นคือน้ำหนักเสียงของคุณ':'คะแนนของแต่ละบทบาทสุ่มใหม่ทุกเที่ยงคืน ระหว่าง −'+(S.score_range-Math.floor(S.score_range/2))+' ถึง +'+S.score_range+' นั่นคือน้ำหนักเสียงของคุณวันนั้น ถ้ามีเรื่องเปิดโหวตค้าง ใช้คะแนนเดิมต่อ บทบาทไม่เปลี่ยน')+'</span></li>'
     +'<li><span>แอดมินเปิดให้โหวตทีละเรื่อง แต่ละเรื่องโหวตได้ครั้งเดียว ส่งแล้วแก้ไม่ได้ บทบาทของคุณใช้ต่อทุกเรื่องจนกว่าแอดมินจะรีเซ็ต</span></li>'
     +'<li><span>ใครได้บทบาทอะไร และใครโหวตอะไร ซ่อนไว้จนทุกคนโหวตครบ แล้วระบบเปิดผลให้เอง</span></li>'
@@ -552,31 +613,34 @@ function pollPlayHtml(me){
   return '<section class="card"><h2>ส่งโหวตแล้ว</h2><p>เรื่อง "'+esc(P.title)+'" คุณโหวต <b>'+esc(mine?mine.name:'-')+'</b> รออีก '+left+' คน ครบแล้วระบบสรุปผลให้ทันที</p>'
     +'<h3 style="margin:14px 0 0">ยังไม่เปิดผล · โหวตแล้ว '+votedCount()+' จาก '+S.players.length+' คน</h3>'
     +'<p class="note" style="margin:4px 0 0">บทบาท คะแนน และโหวตของแต่ละคนยังถูกซ่อนไว้</p>'
-    +'<div class="rg">'+S.players.map(function(p){var d=hasVoted(P,p.id);return '<div class="pc hide'+(d?'':' wait')+'"><img src="images/mystery.webp" alt="" loading="lazy"><b>'+esc(p.name)+(p.id===me.id?' (คุณ)':'')+'</b><span class="vt">'+(d?'โหวตแล้ว ✓':'ยังไม่โหวต')+'</span></div>'}).join('')+'</div></section>';
+    +'<div class="rg">'+S.players.map(function(p){var d=hasVoted(P,p.id);return '<div class="pc hide'+(d?'':' wait')+'"><img src="/images/mystery.webp" alt="" loading="lazy"><b>'+esc(p.name)+(p.id===me.id?' (คุณ)':'')+'</b><span class="vt">'+(d?'โหวตแล้ว ✓':'ยังไม่โหวต')+'</span></div>'}).join('')+'</div></section>';
 }
 function renderPlay(){
   var v=$('#v-play'),me=S.me,h='';
   if(!me){
-    if(S.players.length){
-      var lp=S.players.filter(function(p){return p.id===L.loginId})[0];
-      h+='<section class="card" id="loginCard"><h2>เคยเข้าแล้ว?</h2><p class="note" style="margin:0">แตะชื่อของคุณ แล้วใส่ PIN</p><div class="prog">'
-        +S.players.map(function(p){return '<button class="who'+(lp&&lp.id===p.id?' done':'')+'" data-login="'+esc(p.id)+'" style="cursor:pointer">'+esc(p.name)+'</button>'}).join('')+'</div>'
-        +(lp?'<div class="row" style="align-items:center"><span style="font-weight:600">PIN ของ '+esc(lp.name)+'</span>'+'<input class="in pin" id="lPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<button class="btn primary" id="bLogin">เข้าห้อง</button></div><p class="note" id="loginErr" role="alert"></p>':'')
+    var claim=S.players.filter(function(p){return p.claimable});
+    if(claim.length){
+      var lp=claim.filter(function(p){return p.id===L.loginId})[0];
+      h+='<section class="card" id="loginCard"><h2>เคยเล่นทริปนี้แล้ว?</h2><p class="note" style="margin:0">ถ้ามีชื่อคุณอยู่แล้ว แตะชื่อ แล้วใส่ PIN เดิม ทำครั้งเดียว ครั้งต่อไปเข้าด้วย LINE ได้เลย</p><div class="prog">'
+        +claim.map(function(p){return '<button class="who'+(lp&&lp.id===p.id?' done':'')+'" data-login="'+esc(p.id)+'" style="cursor:pointer">ฉันคือ '+esc(p.name)+'</button>'}).join('')+'</div>'
+        +(lp?'<div class="row" style="align-items:center"><span style="font-weight:600">PIN เดิมของ '+esc(lp.name)+'</span>'+'<input class="in pin" id="lPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<button class="btn primary" id="bLogin">ยืนยัน</button></div><p class="note" id="loginErr" role="alert"></p>':'')
         +'</section>';
     }
-    var full=!S.free_slots;
+    var crowded=S.players.length>=S.max_players,full=crowded||!S.free_slots;
     if(!full){
-      h+='<section class="card"><h2>'+(S.players.length?'ยังไม่มีตัวละคร? สร้างใหม่':'สร้างตัวละคร')+'</h2><p class="note" style="margin:0 0 8px">ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง</p>'
-        +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นของคุณ<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ"></label>'
+      if(L.joinName===undefined)L.joinName=USER?USER.name.slice(0,12):'';
+      h+='<section class="card"><h2>เข้าทริป '+esc(S.trip.name)+'</h2><p class="note" style="margin:0 0 8px">ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง</p>'
+        +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นในทริป<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ" value="'+esc(L.joinName)+'"></label>'
         +'<p class="fld" style="margin-top:14px">เลือกเพศของตัวละคร</p>'
         +'<div class="seg"><label><input type="radio" name="g" value="m" checked><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
         +'<label><input type="radio" name="g" value="f"><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>'
-        +'<label class="fld" for="pPin" style="display:grid;gap:6px">ตั้ง PIN ตัวเลข 0–99 ไว้ใช้กลับเข้าห้อง'+'<input class="in pin" id="pPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" placeholder="0–99" aria-label="PIN">'+'<small class="note" style="margin:0;font-weight:400">จำไว้ให้ดี ถ้าลืมต้องให้แอดมินลบชื่อแล้วเข้าใหม่ (บทบาทจะถูกสุ่มใหม่)</small></label>'
-        +'<button class="btn primary" id="bJoin" style="width:100%;margin-top:14px">เข้าห้องและสุ่มบทบาท</button>'
+        +'<button class="btn primary" id="bJoin" style="width:100%;margin-top:14px">เข้าทริปและสุ่มบทบาท</button>'
         +'<p class="note" id="joinErr" role="alert"></p>'
-        +'<p class="note">ตอนนี้มี '+S.players.length+' คน เหลือบทบาทว่าง '+S.free_slots+' ช่อง</p></section>';
+        +'<p class="note">ตอนนี้มี '+S.players.length+'/'+S.max_players+' คน เหลือบทบาทว่าง '+S.free_slots+' ช่อง</p></section>';
+    }else if(crowded){
+      h+='<div class="msg bad">ทริปนี้เต็มแล้ว ('+S.max_players+' คน)</div>';
     }else{
-      h+='<div class="msg bad">ห้องเต็มแล้ว บทบาทถูกสุ่มไปครบทุกช่อง ให้แอดมินเพิ่มจำนวนบทบาท</div>';
+      h+='<div class="msg bad">บทบาทถูกสุ่มไปครบทุกช่องแล้ว ให้แอดมินเพิ่มจำนวนบทบาท</div>';
     }
     h+='<div class="row"><button class="btn ghost" data-tab="rule">ดูกติกาและตัวละคร</button></div>';
     v.innerHTML=h;return;
@@ -584,8 +648,7 @@ function renderPlay(){
   /* spec order: 1 vote, 2 own character, 3 vote history. The full role table lives in the rules tab. */
   h+=pollPlayHtml(me);
   h+=roleCard(me);
-  h+='<div class="row" style="justify-content:center"><button class="btn ghost" id="bNotMe" style="font-size:14px;padding:4px 12px">ไม่ใช่ '+esc(me.name)+'? เปลี่ยนคน</button>'
-    +'<button class="btn ghost" data-tab="rule" style="font-size:14px;padding:4px 12px">ดูกติกาและบทบาททั้งหมด</button></div>';
+  h+='<div class="row" style="justify-content:center"><button class="btn ghost" data-tab="rule" style="font-size:14px;padding:4px 12px">ดูกติกาและบทบาททั้งหมด</button></div>';
   h+=historyHtml();
   v.innerHTML=h;
   afterResult();
@@ -595,7 +658,7 @@ function doLogin(){
   var pin=readPin('#lPin'),err=$('#loginErr');
   if(pin==null){err.textContent='ใส่ PIN ตัวเลข 0–99';err.className='note warn';return}
   if(L.busy)return;L.busy=true;
-  api('POST','/api/login',{player_id:L.loginId,pin:pin}).then(function(){L.loginId=null;$('#lPin').blur();return poll(true)})
+  api('POST',T+'/claim',{player_id:L.loginId,pin:pin}).then(function(){L.loginId=null;$('#lPin').blur();return poll(true)})
     .catch(function(e){err.textContent=e.message;err.className='note warn';$('#lPin').value='';$('#lPin').focus()})
     .then(function(){L.busy=false});
 }
@@ -603,29 +666,26 @@ function doJoin(){
   var name=$('#pName').value.trim(),err=$('#joinErr');
   var g=($('input[name="g"]:checked')||{}).value||'m';
   if(!name){err.textContent='ใส่ชื่อเล่นก่อนนะ';err.className='note warn';return}
-  var pin=readPin('#pPin');
-  if(pin==null){err.textContent='ตั้ง PIN เป็นตัวเลข 0–99';err.className='note warn';return}
   if(L.busy)return;L.busy=true;
-  api('POST','/api/join',{name:name,gender:g,pin:pin}).then(function(){L.pending=null;L.confirming=false;$('#pName').blur();return poll(true)})
+  api('POST',T+'/join',{name:name,gender:g}).then(function(){L.pending=null;L.confirming=false;$('#pName').blur();return poll(true)})
     .catch(function(e){err.textContent=e.message;err.className='note warn'})
     .then(function(){L.busy=false});
 }
 function playClick(e){
   var el=e.target;
   var flip=el.closest('#flip');
-  if(flip){if(S.me&&!S.me.flipped){flip.classList.add('on');S.me.flipped=true;api('POST','/api/flip').catch(function(){});setTimeout(function(){if(L.tab==='play')renderPlay()},750)}return}
+  if(flip){if(S.me&&!S.me.flipped){flip.classList.add('on');S.me.flipped=true;api('POST',T+'/flip').catch(function(){});setTimeout(function(){if(L.tab==='play')renderPlay()},750)}return}
   var pk=el.closest('[data-pick]');
   if(pk){L.pending=+pk.dataset.pick;L.confirming=false;renderPlay();return}
   var lg=el.closest('[data-login]');
   if(lg){L.loginId=lg.dataset.login;renderPlay();var lpi=$('#lPin');if(lpi)lpi.focus();return}
   if(el.closest('#bLogin')){doLogin();return}
-  if(el.closest('#bNotMe')){act('POST','/api/logout').then(function(){L.pending=null;L.confirming=false});return}
   if(el.closest('#bBack')){L.confirming=false;renderPlay();return}
   if(el.closest('#bSend')){
     if(!S.me||L.pending==null||L.busy)return;
     if(!L.confirming){L.confirming=true;renderPlay();return}
     L.busy=true;
-    act('POST','/api/vote',{option_id:L.pending}).then(function(){L.pending=null;L.confirming=false})
+    act('POST',T+'/vote',{option_id:L.pending}).then(function(){L.pending=null;L.confirming=false})
       .catch(function(){L.confirming=false}).then(function(){L.busy=false;renderPlay()});
     return;
   }
@@ -634,10 +694,10 @@ function playClick(e){
 $('#v-play').addEventListener('click',playClick);
 $('#v-play').addEventListener('keydown',function(e){
   if((e.key==='Enter'||e.key===' ')&&e.target.id==='flip'){e.preventDefault();playClick(e)}
-  if(e.key==='Enter'&&(e.target.id==='pName'||e.target.id==='pPin'))doJoin();
+  if(e.key==='Enter'&&e.target.id==='pName')doJoin();
   if(e.key==='Enter'&&e.target.id==='lPin')doLogin();
 });
-$('#v-play').addEventListener('input',function(e){if(e.target.classList.contains('pin'))e.target.value=e.target.value.replace(/[^0-9]/g,'').slice(0,2)});
+$('#v-play').addEventListener('input',function(e){if(e.target.id==='pName')L.joinName=e.target.value;if(e.target.classList.contains('pin'))e.target.value=e.target.value.replace(/[^0-9]/g,'').slice(0,2)});
 
 /* ---------- result ---------- */
 function board(P,list,done,seed){
@@ -714,7 +774,7 @@ function baht(s){var b=s/100;return b.toLocaleString('th-TH',{minimumFractionDig
 function toSat(v){var n=parseFloat(String(v).replace(/,/g,''));return isFinite(n)&&n>0?Math.round(n*100):0}
 function loadBill(){
   if(!(S&&(S.me||isAdmin())))return Promise.resolve();
-  return api('GET','/api/bill').then(function(j){
+  return api('GET',T+'/bill').then(function(j){
     var raw=JSON.stringify(j);if(raw===L.billRaw)return;
     L.billRaw=raw;L.bill=j;if(L.tab==='bill'&&!editing())renderBill();
   }).catch(function(e){setStatus(e.message,true)});
@@ -733,7 +793,7 @@ function receiptField(f,B){
     +'<div class="row" style="margin-top:0"><label class="btn up">'+(src?'เปลี่ยนรูป':'แนบรูป')+'<input type="file" accept="image/*" id="bReceipt" aria-label="แนบรูปใบเสร็จ"></label>'
     +(src?'<button class="btn ghost" id="bDropReceipt">เอารูปออก</button>':'')+'</div></div>';
 }
-function pName(id){var p=L.bill.players.filter(function(x){return x.id===id})[0];return p?p.name:'(ออกจากห้องแล้ว)'}
+function pName(id){var p=L.bill.players.filter(function(x){return x.id===id})[0];return p?p.name:'(ออกจากทริปแล้ว)'}
 function formHtml(){
   var B=L.bill,f=L.bf,P=B.players;
   if(!f.payer&&P.length)f.payer=P[0].id;
@@ -794,7 +854,7 @@ function expListHtml(){
 }
 function renderBill(){
   var v=$('#v-bill');
-  if(!S.me&&!isAdmin()){v.innerHTML='<section class="card"><h2>คิดเงิน</h2><p class="note">เข้าห้องที่แท็บโหวตก่อน แล้วค่อยมาบันทึกค่าใช้จ่าย</p><div class="row"><button class="btn primary" data-tab="play">ไปแท็บโหวต</button></div></section>';return}
+  if(!S.me&&!isAdmin()){v.innerHTML='<section class="card"><h2>คิดเงิน</h2><p class="note">เข้าทริปที่แท็บโหวตก่อน แล้วค่อยมาบันทึกค่าใช้จ่าย</p><div class="row"><button class="btn primary" data-tab="play">ไปแท็บโหวต</button></div></section>';return}
   if(!L.bill){v.innerHTML='<section class="card"><p class="note">กำลังโหลด…</p></section>';loadBill();return}
   if(!L.bf)L.bf=newForm();
   v.innerHTML='<div class="grid2"><div>'+formHtml()+'</div><div>'+summaryHtml()+expListHtml()+'</div></div>';
@@ -806,10 +866,10 @@ function saveExp(){
   if(f.mode==='equal')Object.keys(f.sel).forEach(function(k){if(f.sel[k])shares[k]=1});
   else Object.keys(f.cust).forEach(function(k){var s=toSat(f.cust[k]);if(s)shares[k]=s});
   var body={title:f.title,amount:amt,payer_id:f.payer,mode:f.mode,shares:shares,note:f.note};
-  (f.id?billAct('PUT','/api/expenses/'+f.id,body):billAct('POST','/api/expenses',body)).then(function(j){
+  (f.id?billAct('PUT',T+'/expenses/'+f.id,body):billAct('POST',T+'/expenses',body)).then(function(j){
     var id=f.id||j.id;
-    if(f.file){setStatus('กำลังอัปโหลดรูป…');return billAct('PUT','/api/expenses/'+id+'/receipt',undefined,f.file).then(function(){setStatus('')})}
-    if(f.dropReceipt&&f.receipt)return billAct('DELETE','/api/expenses/'+id+'/receipt');
+    if(f.file){setStatus('กำลังอัปโหลดรูป…');return billAct('PUT',T+'/expenses/'+id+'/receipt',undefined,f.file).then(function(){setStatus('')})}
+    if(f.dropReceipt&&f.receipt)return billAct('DELETE',T+'/expenses/'+id+'/receipt');
   }).then(function(){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill()},function(){});
 }
 $('#v-bill').addEventListener('input',function(e){
@@ -835,9 +895,9 @@ $('#v-bill').addEventListener('click',function(e){
   if(b.id==='bSaveExp'){saveExp();return}
   if(b.id==='bCancelExp'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill();return}
   if(b.id==='bDropReceipt'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);f.file=null;f.fileUrl='';f.dropReceipt=!!f.receipt;renderBill();return}
-  if(b.id==='bConfirm'){billAct('POST','/api/bill/confirm',{on:b.dataset.on==='1'});return}
-  if(b.dataset.paid){var p=JSON.parse(b.dataset.paid);if(p.on||confirm('ยกเลิก "ได้รับแล้ว"?'))billAct('POST','/api/bill/paid',p);return}
-  if(b.dataset.delexp){if(confirm('ลบรายการนี้?'))billAct('DELETE','/api/expenses/'+b.dataset.delexp);return}
+  if(b.id==='bConfirm'){billAct('POST',T+'/bill/confirm',{on:b.dataset.on==='1'});return}
+  if(b.dataset.paid){var p=JSON.parse(b.dataset.paid);if(p.on||confirm('ยกเลิก "ได้รับแล้ว"?'))billAct('POST',T+'/bill/paid',p);return}
+  if(b.dataset.delexp){if(confirm('ลบรายการนี้?'))billAct('DELETE',T+'/expenses/'+b.dataset.delexp);return}
   if(b.dataset.edit){
     var x=L.bill.expenses.filter(function(e){return String(e.id)===b.dataset.edit})[0];if(!x)return;
     var nf={id:x.id,title:x.title,amount:String(x.amount/100),payer:x.payer,mode:x.mode,sel:{},cust:{},note:x.note,receipt:x.receipt,file:null,fileUrl:'',dropReceipt:false};
@@ -845,15 +905,116 @@ $('#v-bill').addEventListener('click',function(e){
     L.bf=nf;renderBill();window.scrollTo({top:0,behavior:'smooth'});return}
 });
 
-/* ---------- boot ---------- */
-document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
-window.addEventListener('hashchange',function(){var h=location.hash.replace('#','');if(['play','rule','bill','admin'].indexOf(h)>=0&&h!==L.tab)setTab(h)});
-var h0=location.hash.replace('#','');
-L.tab=['play','rule','bill','admin'].indexOf(h0)>=0?h0:'play';
-['play','rule','bill','admin'].forEach(function(k){$('#v-'+k).hidden=(k!==L.tab);$('#t-'+k).setAttribute('aria-selected',k===L.tab?'true':'false')});
-poll(true);
-setInterval(function(){if(!document.hidden)poll()},POLL_MS);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
+/* ---------- home (/): my trips, create a trip ---------- */
+var HOME=null;
+function renderHome(){
+  var v=$('#v-home'),H=HOME,lim=USER.limits,own=H.trips.filter(function(t){return t.admin==='owner'}).length;
+  var ROLE_TH={owner:'เจ้าของ',admin:'แอดมิน'};
+  var list=H.trips.length?H.trips.map(function(t){
+    return '<a class="btn" href="/t/'+esc(t.code)+'" style="display:flex;justify-content:space-between;align-items:center;gap:8px;text-decoration:none;margin-top:10px">'
+      +'<span style="overflow-wrap:anywhere;text-align:left">'+esc(t.name)+'</span><span class="plist" style="flex:none">'
+      +(t.admin?'<span class="chip ok">'+ROLE_TH[t.admin]+'</span>':'')+(t.player?'<span class="chip">'+esc(t.player)+'</span>':'')+'</span></a>';
+  }).join(''):'<p class="note">ยังไม่มีทริป สร้างใหม่ หรือขอลิงก์จากเพื่อน</p>';
+  var can=own<lim.trips,f=L.hf||(L.hf={name:'',play:true,player:USER.name.slice(0,12),g:'m'});
+  var form=can?'<label class="fld" for="hName" style="display:grid;gap:6px">ชื่อทริป<input class="in" id="hName" maxlength="60" placeholder="เช่น เชียงใหม่ปีใหม่" value="'+esc(f.name)+'"></label>'
+    +'<label class="sw" style="margin-top:12px;font-weight:600"><input type="checkbox" id="hPlay"'+(f.play?' checked':'')+'>ฉันร่วมเล่นด้วย<small>ไม่ติ๊ก = เป็นแอดมินอย่างเดียว ไม่ได้บทบาท ไม่อยู่ในบิล</small></label>'
+    +(f.play?'<label class="fld" for="hPlayer" style="display:grid;gap:6px;margin-top:12px">ชื่อเล่นของคุณในทริป<input class="in" id="hPlayer" maxlength="12" value="'+esc(f.player)+'"></label>'
+      +'<div class="seg"><label><input type="radio" name="hg" value="m"'+(f.g==='m'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
+      +'<label><input type="radio" name="hg" value="f"'+(f.g==='f'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>':'')
+    +'<button class="btn primary" id="bCreate" style="width:100%;margin-top:12px">สร้างทริป</button><p class="note" id="createErr" role="alert"></p>'
+    :'<p class="note warn">สร้างครบ '+lim.trips+' ทริปแล้ว ลบทริปเก่าในแท็บแอดมินของทริปนั้นก่อน</p>';
+  v.innerHTML='<div class="grid2"><section class="card"><h2>ทริปของฉัน</h2>'+list
+    +'<div class="row" style="margin-top:16px"><input class="in" id="hCode" maxlength="20" placeholder="มีรหัสทริป? ใส่ที่นี่" style="flex:1" autocomplete="off" aria-label="รหัสทริป"><button class="btn" id="bGo">ไป</button></div></section>'
+    +'<section class="card"><h2>สร้างทริปใหม่</h2><p class="note" style="margin:0 0 10px">คุณเป็นเจ้าของทริป ส่งลิงก์ชวนเพื่อนได้จากแท็บแอดมิน · สร้างแล้ว '+own+'/'+lim.trips+' ทริป · ทริปละไม่เกิน '+lim.players+' คน</p>'+form+'</section></div>'
+    +'<div class="row" style="justify-content:center"><button class="btn ghost" id="bSignOut" style="font-size:14px;padding:4px 12px">ออกจากระบบ</button></div>';
+}
+function loadHome(){return api('GET','/api/me').then(function(j){USER=j.user;HOME=j;showUser();if(!editing())renderHome()})}
+$('#v-home').addEventListener('input',function(e){var f=L.hf;if(!f)return;
+  if(e.target.id==='hName')f.name=e.target.value;if(e.target.id==='hPlayer')f.player=e.target.value});
+$('#v-home').addEventListener('change',function(e){var f=L.hf;if(!f)return;
+  if(e.target.id==='hPlay'){f.play=e.target.checked;renderHome()}if(e.target.name==='hg')f.g=e.target.value});
+$('#v-home').addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='hCode')$('#bGo').click()});
+$('#v-home').addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.id==='bGo'){var c=$('#hCode').value.trim().toLowerCase().replace(/^.*\/t\//,'').replace(/[^a-z0-9]/g,'');if(c)location.href='/t/'+c;return}
+  if(b.id==='bSignOut'){api('POST','/api/auth/logout').then(function(){if(LIFF&&LIFF.isLoggedIn())LIFF.logout();location.reload()});return}
+  if(b.id==='bCreate'){
+    var f=L.hf,er=$('#createErr');
+    if(!f.name.trim()){er.textContent='ตั้งชื่อทริปก่อน';er.className='note warn';return}
+    if(f.play&&!f.player.trim()){er.textContent='ใส่ชื่อเล่นของคุณ';er.className='note warn';return}
+    if(L.busy)return;L.busy=true;
+    api('POST','/api/trips',{name:f.name.trim(),play:f.play,player_name:f.play?f.player.trim():null,gender:f.play?f.g:null})
+      .then(function(j){location.href='/t/'+j.code+'#admin'})
+      .catch(function(e){er.textContent=e.message;er.className='note warn'}).then(function(){L.busy=false});
+  }
+});
+
+/* ---------- boot: config -> LINE (LIFF) -> server session -> home or trip ---------- */
+var pollTimer=null;
+function stopPolling(){if(pollTimer){clearInterval(pollTimer);pollTimer=null}}
+function fatal(msg,home){
+  ['home','play','rule','bill','admin'].forEach(function(k){$('#v-'+k).hidden=true});
+  $('#tabs').hidden=true;var v=$('#v-home');v.hidden=false;
+  v.innerHTML='<div class="msg bad" style="max-width:520px;margin:16px auto 0">'+esc(msg)+'</div>'
+    +'<div class="row" style="justify-content:center">'+(home?'<a class="btn" href="/">ไปหน้าทริปของฉัน</a>':'<button class="btn primary" onclick="location.reload()">ลองใหม่</button>')+'</div>';
+}
+function showUser(){
+  var u=$('#hUser');if(!USER){u.hidden=true;return}
+  u.hidden=false;u.innerHTML=(USER.picture?'<img src="'+esc(USER.picture)+'" alt="">':'')+'<span>'+esc(USER.name)+'</span>';
+}
+function tripHeader(){
+  $('#hTitle').textContent=S.trip.name;$('#hSub').textContent='ทริปป่วน · รหัสทริป '+S.trip.code;
+  document.title=S.trip.name+' · ทริปป่วน';
+}
+/* session expired mid-use: reload once to sign in again (a second failure in a row shows an error) */
+function relogin(){
+  if(sessionStorage.getItem('ft_relogin')){stopPolling();fatal('เข้าสู่ระบบไม่สำเร็จ ลองเปิดลิงก์ใหม่ในไลน์');return}
+  sessionStorage.setItem('ft_relogin','1');location.reload();
+}
+function loadScript(src){return new Promise(function(ok,no){var s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=function(){no(new Error('โหลด LINE SDK ไม่ได้'))};document.head.appendChild(s)})}
+function initLiff(){
+  return loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js').then(function(){
+    LIFF=window.liff;return LIFF.init({liffId:CFG.liff_id});
+  }).then(function(){
+    /* opened as liff.line.me/{id}/t/{code}: LINE lands on / with liff.state; go to the trip page */
+    var st=new URLSearchParams(location.search).get('liff.state');
+    if(st&&st.charAt(0)==='/'){location.replace(st);return new Promise(function(){})}
+  });
+}
+function signIn(){
+  if(CFG.dev_login){
+    $('#v-home').hidden=false;
+    $('#v-home').innerHTML='<section class="card" style="max-width:420px;margin:16px auto 0"><h2>เข้าสู่ระบบ (dev)</h2>'
+      +'<p class="note" style="margin:0 0 8px">DEV_LOGIN เปิดอยู่: ใช้ชื่อแทนบัญชี LINE (เฉพาะตอนพัฒนา)</p>'
+      +'<input class="in" id="devName" maxlength="30" placeholder="ชื่อ"><div class="row"><button class="btn primary" id="bDev">เข้าสู่ระบบ</button></div></section>';
+    $('#bDev').onclick=function(){var n=$('#devName').value.trim();if(n)api('POST','/api/auth/dev',{name:n}).then(function(){location.reload()})};
+    return;
+  }
+  if(!LIFF){fatal('ยังไม่ได้ตั้งค่า LINE (LIFF_ID)');return}
+  if(!LIFF.isLoggedIn()){LIFF.login({redirectUri:location.href});return}
+  var tok=LIFF.getIDToken();
+  var again=function(){if(sessionStorage.getItem('ft_relogin')){fatal('เข้าสู่ระบบด้วย LINE ไม่สำเร็จ');return}
+    sessionStorage.setItem('ft_relogin','1');LIFF.logout();LIFF.login({redirectUri:location.href})};
+  if(!tok){again();return}
+  return api('POST','/api/auth/line',{id_token:tok}).then(function(j){USER=j.user;start()},again);
+}
+function start(){
+  sessionStorage.removeItem('ft_relogin');showUser();
+  if(!CODE){$('#v-home').hidden=false;loadHome();return}
+  $('#tabs').hidden=false;
+  document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
+  window.addEventListener('hashchange',function(){var h=location.hash.replace('#','');if(['play','rule','bill','admin'].indexOf(h)>=0&&h!==L.tab)setTab(h)});
+  var h0=location.hash.replace('#','');
+  L.tab=['play','rule','bill','admin'].indexOf(h0)>=0?h0:'play';
+  ['play','rule','bill','admin'].forEach(function(k){$('#v-'+k).hidden=(k!==L.tab);$('#t-'+k).setAttribute('aria-selected',k===L.tab?'true':'false')});
+  poll(true);
+  pollTimer=setInterval(function(){if(!document.hidden)poll()},POLL_MS);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&pollTimer)poll()});
+}
+api('GET','/api/config').then(function(c){CFG=c;if(CFG.liff_id&&!CFG.dev_login)return initLiff()})
+  .then(function(){return api('GET','/api/me').then(function(j){USER=j.user;HOME=j;return true},function(e){if(e.status===401)return false;throw e})})
+  .then(function(ok){if(ok)start();else signIn()})
+  .catch(function(e){fatal('เปิดแอปไม่ได้: '+e.message)});
 })();
 </script>
 </body>

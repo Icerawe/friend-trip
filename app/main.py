@@ -172,6 +172,7 @@ def session_user(cur, token: str | None) -> dict | None:
 
 
 def need_user(cur, token: str | None) -> dict:
+    """401 means exactly this (no / expired session): the page signs in again. Other refusals use 403."""
     user = session_user(cur, token)
     if not user:
         raise err(401, "ต้องเข้าสู่ระบบด้วย LINE ก่อน")
@@ -219,7 +220,7 @@ def open_trip(cur, r: TripReq, lock: bool = False) -> Ctx:
 
 def need_player(ctx: Ctx) -> dict:
     if not ctx.me:
-        raise err(401, "ยังไม่ได้เข้าทริปนี้")
+        raise err(403, "ยังไม่ได้เข้าทริปนี้")
     return ctx.me
 
 
@@ -735,7 +736,7 @@ def claim(body: ClaimIn, r: TripReq = Depends()):
                 c.commit()
                 raise err(429, f"ใส่ PIN ผิด {PIN_MAX_FAILS} ครั้ง ชื่อนี้ถูกล็อก {PIN_LOCK_MINUTES} นาที")
             c.commit()  # keep the fail count even though we answer with an error
-            raise err(401, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
+            raise err(403, f"PIN ไม่ถูกต้อง (เหลืออีก {PIN_MAX_FAILS - fails} ครั้ง)")
         cur.execute(
             """UPDATE players SET user_id = %s, pin = NULL, pin_fails = 0, pin_locked_until = NULL
                WHERE id = %s""",
@@ -804,7 +805,7 @@ MAX_AMOUNT = 10_000_000_00  # 10M baht
 def bill_actor(ctx: Ctx) -> None:
     """Players and admins of the trip only."""
     if not ctx.me and not ctx.admin:
-        raise err(401, "ยังไม่ได้เข้าทริปนี้")
+        raise err(403, "ยังไม่ได้เข้าทริปนี้")
 
 
 def bill_has_payments(cur, tid: int) -> bool:
@@ -1192,7 +1193,7 @@ def claim_admin(body: AdminKeyIn, r: TripReq = Depends()):
         if cur.fetchone()["x"]:
             raise err(409, "ทริปนี้มีเจ้าของแล้ว")
         if not real or not secrets.compare_digest(body.key.encode(), real.encode()):
-            raise err(401, "รหัสแอดมินไม่ถูกต้อง")
+            raise err(403, "รหัสแอดมินไม่ถูกต้อง")
         cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')",
                     (ctx.tid, ctx.user["id"]))
     return {"ok": True}

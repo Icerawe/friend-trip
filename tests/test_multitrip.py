@@ -189,7 +189,7 @@ def test_poll_flow_and_isolation(world):
     # Dan (player of B) can't vote an A option through B
     assert world["dan"].post(f"/api/t/{b}/vote", json={"option_id": opts_a[0]}).status_code == 409
     # Dan is not a player of A
-    assert world["dan"].post(f"/api/t/{a}/vote", json={"option_id": opts_a[0]}).status_code == 401
+    assert world["dan"].post(f"/api/t/{a}/vote", json={"option_id": opts_a[0]}).status_code == 403
 
     # B's state shows nothing of A
     sb = state(world["cat"], b)
@@ -236,7 +236,7 @@ def test_bill_flow_and_isolation(world):
     assert world["cat"].delete(f"/api/t/{b}/expenses/{eid}").status_code == 404
     assert world["cat"].get(f"/api/t/{b}/expenses/{eid}/receipt").status_code == 404
     # not in trip A at all
-    assert world["dan"].get(f"/api/t/{a}/bill").status_code == 401
+    assert world["dan"].get(f"/api/t/{a}/bill").status_code == 403
 
     bill = ok(world["ann"].get(f"/api/t/{a}/bill"))
     assert bill["total"] == 1001
