@@ -51,7 +51,7 @@ def conninfo() -> str:
     )
 
 
-SCHEMA = os.environ.get("DB_SCHEMA", "tripvote")
+SCHEMA = os.environ.get("DB_SCHEMA", "friendtrip")
 
 
 def _configure(conn: psycopg.Connection) -> None:

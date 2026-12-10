@@ -1,4 +1,4 @@
-# ศึกโหวตทริป (trip-vote)
+# ศึกโหวตทริป (friend-trip)
 
 เว็บโหวตเลือกทริปในกลุ่มเพื่อน ทุกคนสุ่มได้ตัวละคร (บทบาท) ที่มีน้ำหนักเสียงไม่เท่ากัน
 คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน ใครได้บทบาทอะไรและโหวตอะไร ถูกซ่อนไว้จนทุกคนโหวตครบ
@@ -34,7 +34,7 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 |---|---|
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | ค่าเชื่อมต่อ Postgres (Supabase pooler แบบ session mode ใช้ port 5432) |
 | `DB_SSLMODE` | ค่าเริ่มต้น `require` |
-| `DB_SCHEMA` | schema ที่เก็บตาราง ค่าเริ่มต้น `tripvote` |
+| `DB_SCHEMA` | schema ที่เก็บตาราง ค่าเริ่มต้น `friendtrip` |
 | `DB_POOL_MAX` | จำนวน connection สูงสุด ค่าเริ่มต้น 5 |
 | `ADMIN_KEY` | รหัสเข้าแท็บแอดมิน ถ้าไม่ตั้ง จะเข้าแท็บแอดมินไม่ได้ |
 
@@ -42,9 +42,11 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 
 ## ฐานข้อมูล
 
-DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `tripvote` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO tripvote` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
+DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `friendtrip` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO friendtrip` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
 
-> ตาราง `tripvote.tv_*` เดิมเก็บไว้เป็น backup หลังย้ายข้อมูลมาตารางใหม่ (2026-12-09) — ลบได้เมื่อ deploy เวอร์ชันใหม่และตรวจแล้ว
+> 2026-12-10: เปลี่ยนชื่อโปรเจกต์ trip-vote → friend-trip และย้ายข้อมูลจาก schema `tripvote` มา `friendtrip` (copy + verify ครบ 7 ตาราง) — schema `tripvote` เก็บไว้เป็น backup จนกว่า Render ตัวใหม่จะใช้งานได้
+>
+> ตาราง `tripvote.tv_*` เดิม (backup ก่อนเปลี่ยนชื่อ) ถูกลบแล้ว (2026-12-09) — ข้อมูลจริงอยู่ในตารางใหม่ (`polls`, `options`, `votes`, ...)
 
 | ตาราง | เก็บอะไร |
 |---|---|
@@ -77,16 +79,16 @@ DB ตัวนี้ใช้ร่วมกับโปรเจกต์อ�
 
 ## ทดสอบ
 
-ยังไม่มีชุดทดสอบใน repo ที่ผ่านมาทดสอบแบบ end-to-end กับ Supabase จริง โดยตั้ง `DB_SCHEMA=tripvote_test`
-จะได้ไม่แตะข้อมูลใน `tripvote` เสร็จแล้วลบทั้ง schema ทิ้ง
+ยังไม่มีชุดทดสอบใน repo ที่ผ่านมาทดสอบแบบ end-to-end กับ Supabase จริง โดยตั้ง `DB_SCHEMA=friendtrip_test`
+จะได้ไม่แตะข้อมูลใน `friendtrip` เสร็จแล้วลบทั้ง schema ทิ้ง
 
 ```bash
-DB_SCHEMA=tripvote_test PORT=8765 RELOAD=0 uv run python -m app
+DB_SCHEMA=friendtrip_test PORT=8765 RELOAD=0 uv run python -m app
 # ยิง API ทดสอบที่ :8765 แล้วลบ schema ทิ้ง:
-#   DROP SCHEMA tripvote_test CASCADE;
+#   DROP SCHEMA friendtrip_test CASCADE;
 ```
 
-อย่าทดสอบใน schema `tripvote` เพราะเป็นข้อมูลที่ใช้งานจริง
+อย่าทดสอบใน schema `friendtrip` เพราะเป็นข้อมูลที่ใช้งานจริง
 
 ## Deploy ขึ้น Render
 
