@@ -82,7 +82,7 @@
 | `LIFF_ID` | LIFF app ID ที่ frontend ใช้ |
 | `ADMIN_KEY` | รหัสแอดมินเดิม ใช้ครั้งเดียวตอนรับเป็นเจ้าของทริปแรก |
 | `DEV_LOGIN` | `1` = เข้าสู่ระบบด้วยชื่อโดยไม่ผ่าน LINE ใช้ตอน dev และตอนเทสในเครื่องเท่านั้น **ห้ามตั้งบน Render** |
-| `DB_SCHEMA` | prod `friendtrip_v2` (หลังสลับ) / uat `friendtrip_uat` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
+| `DB_SCHEMA` | prod `friendtrip_prod` (หลังสลับ) / uat `friendtrip_uat` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
 | `S3_BUCKET` | prod `friend-trip-prod` / uat `friend-trip-uat` ห้ามใช้ร่วมกัน เพราะลบบิลหรือทริปใน uat จะลบไฟล์ใน bucket ด้วย |
 
 ### Environment
@@ -108,8 +108,8 @@ uv run python scripts/migrate_multitrip.py --target friendtrip_uat --target-buck
 
 ขั้นตอนวันสลับ (เลือกช่วงที่ไม่มีใครเล่นอยู่)
 1. ซ้อมกับ UAT: `--target friendtrip_uat --target-bucket friend-trip-uat --commit` แล้วเปิดลิงก์ในไลน์ ลองกด "ฉันคือ…" และรับเป็นเจ้าของทริปด้วย `ADMIN_KEY`
-2. รันจริง: `--target friendtrip_v2 --target-bucket friend-trip-prod --commit` แล้วจดรหัสทริปไว้ (ไฟล์เดิมใน `friend-trip` ยังอยู่ให้ rollback)
-3. Render prod: ตั้ง `DB_SCHEMA=friendtrip_v2`, `S3_BUCKET=friend-trip-prod`, `LINE_CHANNEL_ID` และ `LIFF_ID` ของ prod แล้ว merge เข้า `main` (ก่อนวันนี้ prod ต้องใช้ `friend-trip` ต่อ ใบเสร็จเดิมอยู่ที่นั่น)
+2. รันจริง: `--target friendtrip_prod --target-bucket friend-trip-prod --commit` แล้วจดรหัสทริปไว้ (ไฟล์เดิมใน `friend-trip` ยังอยู่ให้ rollback)
+3. Render prod: ตั้ง `DB_SCHEMA=friendtrip_prod`, `S3_BUCKET=friend-trip-prod`, `LINE_CHANNEL_ID` และ `LIFF_ID` ของ prod แล้ว merge เข้า `main` (ก่อนวันนี้ prod ต้องใช้ `friend-trip` ต่อ ใบเสร็จเดิมอยู่ที่นั่น)
 4. LINE Developers: กด **Publish** channel (ย้อนกลับไม่ได้)
 5. ส่งลิงก์ `https://liff.line.me/{LIFF_ID}/t/{รหัส}` เข้ากลุ่มเดิม ให้ทุกคนกด "ฉันคือ…" ด้วย PIN เดิม
 6. Rollback: ตั้ง `DB_SCHEMA=friendtrip` แล้ว deploy commit ก่อน merge ข้อมูลเดิมยังอยู่ครบ แต่สิ่งที่เพิ่มบน v2 หลังสลับจะไม่ตามกลับมา

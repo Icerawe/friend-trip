@@ -18,7 +18,7 @@ services:
       - key: DB_NAME
         value: postgres
       - key: DB_SCHEMA
-        value: friendtrip_v2
+        value: friendtrip_prod
       - key: S3_ACCESS_KEY
         sync: false
       - key: S3_SECRET_KEY
