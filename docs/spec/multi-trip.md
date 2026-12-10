@@ -83,3 +83,25 @@
 | `ADMIN_KEY` | รหัสแอดมินเดิม ใช้ครั้งเดียวตอนรับเป็นเจ้าของทริปแรก |
 | `DEV_LOGIN` | `1` = เข้าสู่ระบบด้วยชื่อโดยไม่ผ่าน LINE ใช้ตอน dev และตอนเทสในเครื่องเท่านั้น **ห้ามตั้งบน Render** |
 | `DB_SCHEMA` | ตอน dev ใช้ `friendtrip_dev` แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`) |
+
+## ย้ายข้อมูลและสลับขึ้น prod
+
+สคริปต์ `scripts/migrate_multitrip.py` ทำงานแบบนี้
+- อ่าน schema เดิม (`friendtrip`) ผ่าน session แบบ read-only จึงไม่แก้ข้อมูลเดิม
+- เขียนลง schema ใหม่เป็นทริป 1 ทริป แล้วตรวจทุกตาราง: จำนวนแถว ยอดบิล ยอดคงเหลือรายคน และคะแนนโหวตต่อตัวเลือก
+- ค่าเริ่มต้นเป็น dry run (rollback ทิ้ง) จะบันทึกจริงต้องใส่ `--commit` และถ้าตรวจไม่ผ่านจะไม่บันทึกเลย
+- ส่ง `--code` เดิมเข้าไป จะลบทริปนั้นแล้วเขียนใหม่ จึงรันซ้ำได้
+
+```bash
+uv run python scripts/migrate_multitrip.py --target friendtrip_v2                          # ซ้อม (dry run)
+uv run python scripts/migrate_multitrip.py --target friendtrip_v2 --code <code> --commit   # เขียนจริง / เขียนทับรอบก่อน
+```
+
+ขั้นตอนวันสลับ (เลือกช่วงที่ไม่มีใครเล่นอยู่)
+1. ซ้อมกับ UAT: `--target friendtrip_uat --commit` แล้วเปิดลิงก์ในไลน์ ลองกด "ฉันคือ…" และรับเป็นเจ้าของทริปด้วย `ADMIN_KEY`
+2. รันจริง: `--target friendtrip_v2 --commit` แล้วจดรหัสทริปไว้
+3. Render prod: ตั้ง `DB_SCHEMA=friendtrip_v2`, `LINE_CHANNEL_ID` และ `LIFF_ID` ของ prod แล้ว merge เข้า `main`
+4. LINE Developers: กด **Publish** channel (ย้อนกลับไม่ได้)
+5. ส่งลิงก์ `https://liff.line.me/{LIFF_ID}/t/{รหัส}` เข้ากลุ่มเดิม ให้ทุกคนกด "ฉันคือ…" ด้วย PIN เดิม
+6. Rollback: ตั้ง `DB_SCHEMA=friendtrip` แล้ว deploy commit ก่อน merge ข้อมูลเดิมยังอยู่ครบ แต่สิ่งที่เพิ่มบน v2 หลังสลับจะไม่ตามกลับมา
+7. เก็บ schema `friendtrip` ไว้ 1–2 สัปดาห์ แล้วค่อยลบ
