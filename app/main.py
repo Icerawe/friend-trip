@@ -1,4 +1,4 @@
-"""Trip Vote: FastAPI + Postgres backend.
+"""ทริปป่วน (Friend Trip): FastAPI + Postgres backend.
 
 Behaviour reference: docs/draft-index.html (draft) + CHANGELOG.md, with docs/spec/workflow.md on top:
 - players draw a role once; it carries across polls until the admin resets roles
@@ -28,6 +28,8 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
+
+from app import storage
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")  # local dev; on Render the env vars are already set (not overridden)
@@ -98,7 +100,7 @@ async def lifespan(_: FastAPI):
     pool.close()
 
 
-app = FastAPI(title="Trip Vote", lifespan=lifespan)
+app = FastAPI(title="Friend Trip", lifespan=lifespan)
 
 
 # ---------- helpers ----------
@@ -461,7 +463,7 @@ def photo(oid: int):
 
 # ---------- คิดเงิน (bill) ----------
 # One bill per trip. Amounts are satang (int). Flow: add expenses -> everyone presses "ยืนยัน"
-# -> suggested transfers appear -> payer or receiver presses "จ่ายแล้ว". See docs/spec/bill.md.
+# -> suggested transfers appear -> the receiver (or admin) presses "ได้รับแล้ว". See docs/spec/bill.md.
 
 MAX_AMOUNT = 10_000_000_00  # 10M baht
 
@@ -483,7 +485,7 @@ def bill_has_payments(cur) -> bool:
 def bill_changed(cur) -> None:
     """Expenses changed: every confirmation is void. Refused once a transfer is marked paid."""
     if bill_has_payments(cur):
-        raise err(409, "มีคนกดจ่ายแล้ว แก้บิลไม่ได้ ให้ยกเลิก \"จ่ายแล้ว\" ก่อน")
+        raise err(409, "มีคนกดได้รับเงินแล้ว แก้บิลไม่ได้ ให้ยกเลิก \"ได้รับแล้ว\" ก่อน")
     cur.execute("DELETE FROM bill_confirms")
 
 
@@ -542,7 +544,8 @@ def get_bill(tv_token: str | None = Cookie(None), x_admin_key: str = Header(""))
         "expenses": [
             {"id": e["id"], "title": e["title"], "amount": e["amount"], "payer": str(e["payer_id"]),
              "mode": e["split_mode"], "note": e["note"], "shares": shares.get(e["id"], {}),
-             "mine": bool(me and e["created_by"] == me["id"]), "at": e["created_at"].isoformat()}
+             "mine": bool(me and e["created_by"] == me["id"]), "at": e["created_at"].isoformat(),
+             "receipt": f"/api/expenses/{e['id']}/receipt?v={e['receipt_key'][-12:]}" if e["receipt_key"] else None}
             for e in exps
         ],
         "summary": [
@@ -553,6 +556,7 @@ def get_bill(tv_token: str | None = Cookie(None), x_admin_key: str = Header(""))
         "total": sum(e["amount"] for e in exps),
         "all_confirmed": all_ok,
         "locked": bool(paid),
+        "uploads": storage.enabled(),
         "transfers": transfers,
     }
 
@@ -640,8 +644,81 @@ def delete_expense(eid: int, tv_token: str | None = Cookie(None), x_admin_key: s
         me, adm = bill_actor(cur, tv_token, x_admin_key)
         own_expense(cur, eid, me, adm)
         bill_changed(cur)
-        cur.execute("DELETE FROM expenses WHERE id = %s", (eid,))
+        cur.execute("DELETE FROM expenses WHERE id = %s RETURNING receipt_key", (eid,))
+        old = cur.fetchone()["receipt_key"]
+    storage.delete([old])  # after commit
     return {"ok": True}
+
+
+def receipt_key(cur, eid: int, mime: str) -> str:
+    """receipts/trip=<n>/dt=<expense date>/expense=<id>/<upload time>-<rand>.<ext>  (dates in Asia/Bangkok)"""
+    cur.execute(
+        """SELECT r.trip_id,
+                  to_char(e.created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS dt,
+                  to_char(now() AT TIME ZONE 'Asia/Bangkok', 'YYYYMMDD-HH24MISS') AS ts
+           FROM expenses e CROSS JOIN room r WHERE e.id = %s""",
+        (eid,),
+    )
+    r = cur.fetchone()
+    return (f"receipts/trip={r['trip_id']}/dt={r['dt']}/expense={eid}/"
+            f"{r['ts']}-{secrets.token_hex(3)}.{mime.split('/')[1]}")
+
+
+def receipt_store(cur, eid: int, key: str | None, mime: str | None) -> str | None:
+    """Point the expense at a new receipt (or none); returns the old key to delete after commit."""
+    cur.execute("SELECT receipt_key FROM expenses WHERE id = %s FOR UPDATE", (eid,))
+    old = cur.fetchone()["receipt_key"]
+    cur.execute("UPDATE expenses SET receipt_key = %s, receipt_mime = %s WHERE id = %s", (key, mime, eid))
+    return old
+
+
+@app.put("/api/expenses/{eid}/receipt")
+async def upload_receipt(eid: int, request: Request, tv_token: str | None = Cookie(None),
+                         x_admin_key: str = Header("")):
+    """Raw image body, shrunk by the browser. Doesn't touch the amounts, so it works on a locked bill too."""
+    if not storage.enabled():
+        raise err(503, "ยังไม่ได้ตั้งค่าที่เก็บไฟล์ (S3)")
+    mime = request.headers.get("content-type", "").split(";")[0]
+    if mime not in PHOTO_TYPES:
+        raise err(415, "รองรับเฉพาะ JPEG, PNG, WebP")
+    data = await request.body()
+    if not data or len(data) > MAX_PHOTO:
+        raise err(413, "รูปใหญ่เกิน 3 MB")
+    with pool.connection() as c, c.cursor() as cur:
+        me, adm = bill_actor(cur, tv_token, x_admin_key)
+        own_expense(cur, eid, me, adm)
+        key = receipt_key(cur, eid, mime)
+    storage.put(key, data, mime)
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute("SELECT 1 FROM expenses WHERE id = %s", (eid,))
+        if not cur.fetchone():  # deleted while uploading
+            storage.delete([key])
+            raise err(404, "ไม่มีรายการนี้")
+        old = receipt_store(cur, eid, key, mime)
+    storage.delete([old])
+    return {"ok": True}
+
+
+@app.delete("/api/expenses/{eid}/receipt")
+def delete_receipt(eid: int, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+    with pool.connection() as c, c.cursor() as cur:
+        me, adm = bill_actor(cur, tv_token, x_admin_key)
+        own_expense(cur, eid, me, adm)
+        old = receipt_store(cur, eid, None, None)
+    storage.delete([old])
+    return {"ok": True}
+
+
+@app.get("/api/expenses/{eid}/receipt")
+def get_receipt(eid: int, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
+    with pool.connection() as c, c.cursor() as cur:
+        bill_actor(cur, tv_token, x_admin_key)  # players in the room only
+        cur.execute("SELECT receipt_key, receipt_mime FROM expenses WHERE id = %s", (eid,))
+        row = cur.fetchone()
+    if not row or not row["receipt_key"] or not storage.enabled():
+        raise err(404, "ไม่มีรูป")
+    return Response(storage.get(row["receipt_key"]), media_type=row["receipt_mime"],
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 class OnIn(BaseModel):
@@ -659,7 +736,7 @@ def confirm_bill(body: OnIn, tv_token: str | None = Cookie(None)):
             cur.execute("INSERT INTO bill_confirms (player_id) VALUES (%s) ON CONFLICT DO NOTHING", (me["id"],))
         else:
             if bill_has_payments(cur):
-                raise err(409, "มีคนกดจ่ายแล้ว ยกเลิกยืนยันไม่ได้")
+                raise err(409, "มีคนกดได้รับเงินแล้ว ยกเลิกยืนยันไม่ได้")
             cur.execute("DELETE FROM bill_confirms WHERE player_id = %s", (me["id"],))
     return {"ok": True}
 
@@ -673,12 +750,12 @@ class PayIn(BaseModel):
 
 @app.post("/api/bill/paid")
 def mark_paid(body: PayIn, tv_token: str | None = Cookie(None), x_admin_key: str = Header("")):
-    """Payer or receiver (or admin) marks one suggested transfer as paid / not paid."""
+    """The receiver (or admin) marks one suggested transfer as received / not received."""
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
         me, adm = bill_actor(cur, tv_token, x_admin_key)
-        if not adm and me["id"] not in (body.from_id, body.to_id):
-            raise err(403, "กดได้เฉพาะคนโอนหรือคนรับ")
+        if not adm and me["id"] != body.to_id:
+            raise err(403, "กดได้เฉพาะคนรับเงิน")
         if body.on:
             cur.execute(
                 """INSERT INTO bill_payments (from_id, to_id, amount, paid_by) VALUES (%s, %s, %s, %s)
@@ -819,14 +896,16 @@ def kick(pid: uuid.UUID):
 
 @app.post("/api/admin/bill/reset", dependencies=[admin])
 def reset_bill():
-    """End of trip: wipe every expense, confirmation and payment mark. Players stay."""
+    """End of trip: wipe every expense, confirmation and payment mark, and start trip number +1. Players stay."""
     with pool.connection() as c, c.cursor() as cur:
         lock(cur)
         cur.execute("DELETE FROM bill_payments")
         cur.execute("DELETE FROM bill_confirms")
-        cur.execute("DELETE FROM expenses")
-        n = cur.rowcount
-    return {"ok": True, "deleted": n}
+        cur.execute("DELETE FROM expenses RETURNING receipt_key")
+        keys = [r["receipt_key"] for r in cur.fetchall()]
+        cur.execute("UPDATE room SET trip_id = trip_id + 1")  # next trip's receipts go to a new trip= folder
+    storage.delete(keys)
+    return {"ok": True, "deleted": len(keys)}
 
 
 # ---------- admin: polls ----------

@@ -1,6 +1,6 @@
 {
-  "name": "Trip Vote",
-  "short_name": "Trip Vote",
+  "name": "Friend Trip",
+  "short_name": "Friend Trip",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FBF6EA",

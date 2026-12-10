@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ศึกโหวตทริปเพื่อน</title>
+<title>ทริปป่วน</title>
 <link rel="apple-touch-icon" href="/images/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/images/icons/favicon-32.png">
 <link rel="manifest" href="/images/icons/site.webmanifest">
 <link rel="stylesheet" href="/static/css/tokens.css">
 <meta name="theme-color" content="#FFC93C">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Trip Vote">
+<meta name="apple-mobile-web-app-title" content="Friend Trip">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -54,8 +54,8 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
   <div class="brand">
     <img src="images/mystery.webp" alt="">
     <div>
-      <h1>ศึกโหวตทริป</h1>
-      <p>ทุกคนรู้ว่าคะแนนไม่เท่ากัน แต่ใครได้บทบาทอะไร เฉลยตอนเปิดผล</p>
+      <h1>ทริปป่วน</h1>
+      <p>โหวตลับประจำทริป หารเงินไม่มีใครเบี้ยว</p>
     </div>
   </div>
   <nav class="tabs" role="tablist" aria-label="หน้าจอ">
@@ -134,11 +134,12 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .seg label:has(input:checked){background:var(--sun);box-shadow:0 4px 0 var(--ink)}
 .seg img{width:64px;height:84px;object-fit:contain}
 .opts{display:grid;gap:10px;margin-top:10px}
-.opt{display:grid;gap:8px;font:700 18px var(--display);padding:8px 8px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--paper);color:var(--ink);cursor:pointer;text-align:left}
+.opt{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:12px;font:700 18px var(--display);padding:8px 12px 8px 8px;border:3px solid var(--ink);border-radius:16px;background:var(--paper);color:var(--ink);cursor:pointer;text-align:left}
+.opt.nopic{grid-template-columns:1fr;padding:12px 14px}
 .opt[aria-pressed="true"]{background:var(--pink);box-shadow:0 4px 0 var(--ink)}
-.opt .pic{display:block;aspect-ratio:16/9;border:2px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--soft)}
+.opt .pic{display:block;width:96px;aspect-ratio:16/9;border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:var(--soft)}
 .pic svg,.pic img,.thumb svg,.thumb img{display:block;width:100%;height:100%;object-fit:cover}
-.opt .cap{display:flex;justify-content:space-between;align-items:center;padding:0 6px}
+.opt .cap{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0}
 .thumb{width:64px;height:36px;flex:none;border:2px solid var(--ink);border-radius:8px;overflow:hidden;background:var(--soft)}
 .up{position:relative;padding:6px 12px;font-size:14px;white-space:nowrap}
 .up input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
@@ -220,7 +221,8 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .xfer{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:2px solid var(--soft)}
 .xfer.done{opacity:.6}
 .xfer .btn{padding:4px 12px;font-size:14px}
-#v-bill select.in{appearance:auto}
+.rcpt{display:block;width:120px;margin-top:8px;border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:var(--soft)}
+.rcpt img{display:block;width:100%;height:auto;max-height:160px;object-fit:cover}
 </style>
 <section class="view" id="v-bill" hidden aria-labelledby="t-bill"></section>
 </main>
@@ -397,7 +399,7 @@ function renderAdmin(){
   }).join('');
   var n=S.players.length,tot=totalSlots(),sn,snc='note';
   if(!S.free_slots){sn='ช่องบทบาทเต็มแล้ว เพิ่มคนได้อีกต้องเพิ่มจำนวนบทบาท';snc='note warn'}
-  else sn='รับได้อีก '+S.free_slots+' คน ช่องที่ไม่มีใครได้จะเฉลยเป็นการ์ดปริศนาตอนเปิดผล';
+  else sn='รับได้อีก '+S.free_slots+' คน';
   var busyPoll=P&&(P.status==='open'||P.status==='reveal');
   var plist=n?S.players.map(function(p){
     var me=S.me&&S.me.id===p.id,vd=P&&P.status==='open'&&hasVoted(P,p.id);
@@ -465,59 +467,27 @@ $('#v-admin').addEventListener('change',function(e){
   else{var s=t.value.trim();if(!s)return;body[k]=s}
   act('PATCH','/api/admin/roles/'+encodeURIComponent(row.dataset.r),body);
 });
-function uploadPhoto(file,id){
-  setStatus('กำลังอัปโหลดรูป…');
+/* shrink to <=max px wide JPEG in the browser, then cb(blob) */
+function shrink(file,max,cb){
   var fr=new FileReader();
   fr.onload=function(){var im=new Image();im.onload=function(){
-    var sc=Math.min(1,800/im.width),c=document.createElement('canvas');
+    var sc=Math.min(1,max/im.width),c=document.createElement('canvas');
     c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);
     c.getContext('2d').drawImage(im,0,0,c.width,c.height);
-    c.toBlob(function(blob){act('PUT','/api/admin/options/'+id+'/photo',undefined,blob)},'image/jpeg',.82);
+    c.toBlob(cb,'image/jpeg',.82);
   };im.onerror=function(){setStatus('เปิดไฟล์รูปนี้ไม่ได้',true)};im.src=fr.result};
   fr.readAsDataURL(file);
+}
+function uploadPhoto(file,id){
+  setStatus('กำลังอัปโหลดรูป…');
+  shrink(file,800,function(blob){act('PUT','/api/admin/options/'+id+'/photo',undefined,blob)});
 }
 
 /* ---------- pictures ---------- */
 var INK='#3B2A22';
-function svgWrap(inner){return '<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="'+INK+'" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">'+inner+'</g></svg>'}
-function sceneSvg(name){
-  var n=String(name);
-  if(n.indexOf('ยูนนาน')>=0||n.indexOf('แชงกรี')>=0||n.indexOf('ลี่เจียง')>=0||n.indexOf('ต้าลี่')>=0){
-    return svgWrap('<rect width="320" height="180" fill="#BFE6F5" stroke="none"/><circle cx="262" cy="36" r="16" fill="#FFE08A"/>'
-      +'<path d="M150 124 L230 54 L310 124 Z" fill="#E8F1F8"/><path d="M230 54 L214 72 L228 68 L238 78 L246 66 L256 74 Z" fill="#CFE0EE" stroke-width="2"/>'
-      +'<path d="M40 128 L130 22 L220 128 Z" fill="#FFFFFF"/><path d="M130 22 L108 52 L128 46 L140 62 L152 46 L170 54 Z" fill="#CFE0EE" stroke-width="2"/>'
-      +'<path d="M0 180 L0 134 Q80 112 160 134 T320 128 L320 180 Z" fill="#8FCB7E"/>'
-      +'<rect x="152" y="140" width="34" height="28" fill="#F4E3C1"/><path d="M144 140 L194 140 L186 130 L152 130 Z" fill="#C9553F"/>'
-      +'<rect x="157" y="114" width="24" height="16" fill="#F4E3C1"/><path d="M150 114 L188 114 L181 105 L157 105 Z" fill="#C9553F"/>'
-      +'<rect x="161" y="92" width="16" height="13" fill="#F4E3C1"/><path d="M156 92 L182 92 L176 84 L162 84 Z" fill="#C9553F"/><path d="M169 84 L169 72"/>'
-      +'<path d="M22 150 q10 -10 20 0 q8 -8 18 0" fill="#fff"/>');
-  }
-  if(n.indexOf('ไต้หวัน')>=0||n.indexOf('ไทเป')>=0||n.indexOf('ไทวาน')>=0){
-    var tiers='';for(var k=0;k<8;k++){var y=136-k*13;tiers+='<rect x="'+(207-(k%2?0:2))+'" y="'+y+'" width="'+(26+(k%2?0:4))+'" height="14" fill="#5FC9B5"/>'}
-    return svgWrap('<rect width="320" height="180" fill="#FFD6B0" stroke="none"/><circle cx="64" cy="54" r="22" fill="#FFF0C2"/>'
-      +'<path d="M0 134 L70 92 L130 128 L200 84 L320 134 L320 180 L0 180 Z" fill="#A5D6A7"/>'
-      +tiers+'<rect x="213" y="22" width="14" height="14" fill="#3FA796"/><path d="M220 22 L220 6"/>'
-      +'<rect x="198" y="148" width="44" height="18" fill="#3FA796"/><rect x="0" y="164" width="320" height="16" fill="#7BC58A"/>'
-      +'<path d="M40 92 L40 104 M80 82 L80 94" fill="none"/><ellipse cx="40" cy="122" rx="14" ry="18" fill="#F2604F"/><rect x="34" y="102" width="12" height="5" fill="#FFC93C"/><path d="M40 140 L40 152" fill="none"/>'
-      +'<ellipse cx="82" cy="110" rx="11" ry="14" fill="#F2604F"/><rect x="77" y="94" width="10" height="5" fill="#FFC93C"/><path d="M82 124 L82 134" fill="none"/>');
-  }
-  if(n.indexOf('บาหลี')>=0||n.indexOf('ทะเล')>=0||n.indexOf('เกาะ')>=0){
-    return svgWrap('<rect width="320" height="180" fill="#FFE9A8" stroke="none"/><circle cx="76" cy="56" r="26" fill="#FF9F43"/>'
-      +'<rect x="0" y="116" width="320" height="64" fill="#5FC9E8"/><path d="M10 132 q10 -8 20 0 t20 0 t20 0 M170 140 q10 -8 20 0 t20 0 t20 0" fill="none" stroke-width="2.5"/>'
-      +'<rect x="0" y="152" width="320" height="28" fill="#F6D9A0"/>'
-      +'<path d="M100 152 L100 62 L108 62 L108 74 L116 74 L116 88 L124 88 L124 102 L134 102 L134 152 Z" fill="#B89B7A"/>'
-      +'<path d="M180 152 L180 62 L172 62 L172 74 L164 74 L164 88 L156 88 L156 102 L146 102 L146 152 Z" fill="#B89B7A"/>'
-      +'<path d="M256 164 Q266 112 248 72" fill="none" stroke-width="7"/><path d="M256 164 Q266 112 248 72" fill="none" stroke="#9B6B3F" stroke-width="3"/>'
-      +'<ellipse cx="228" cy="72" rx="24" ry="8" transform="rotate(-22 228 72)" fill="#6BBF6A"/><ellipse cx="270" cy="68" rx="24" ry="8" transform="rotate(22 270 68)" fill="#6BBF6A"/>'
-      +'<ellipse cx="236" cy="56" rx="20" ry="7" transform="rotate(-62 236 56)" fill="#7ED07C"/><ellipse cx="262" cy="56" rx="20" ry="7" transform="rotate(62 262 56)" fill="#7ED07C"/>');
-  }
-  return svgWrap('<rect width="320" height="180" fill="#D8EEF5" stroke="none"/><path d="M0 150 Q80 120 160 146 T320 140 L320 180 L0 180 Z" fill="#8FCB7E"/>'
-    +'<path d="M160 118 C130 84 138 44 160 44 C182 44 190 84 160 118 Z" fill="#F2604F"/><circle cx="160" cy="76" r="10" fill="#FFFFFF"/>');
-}
 function photoHtml(o){
   if(!o)return '';
-  if(o.photo)return '<img src="'+esc(o.photo)+'" alt="">';
-  return sceneSvg(o.name);
+  return o.photo?'<img src="'+esc(o.photo)+'" alt="">':'';
 }
 
 /* ---------- player ---------- */
@@ -568,7 +538,7 @@ function pollPlayHtml(me){
   if(P.my_vote==null){
     if(L.pending!=null&&optIdx(P,L.pending)<0){L.pending=null;L.confirming=false}
     return '<section class="card"><h2>'+esc(P.title)+'</h2><p class="note" style="margin:0">โหวตได้ครั้งเดียว แก้ไม่ได้ พลังโหวตของคุณวันนี้คือ '+sgn(r.score)+'</p><div class="opts">'
-      +P.options.map(function(o){return '<button class="opt" data-pick="'+o.id+'" aria-pressed="'+(L.pending===o.id)+'"><span class="pic">'+photoHtml(o)+'</span><span class="cap"><span>'+esc(o.name)+'</span><span class="tick"></span></span></button>'}).join('')
+      +P.options.map(function(o){return '<button class="opt'+(o.photo?'':' nopic')+'" data-pick="'+o.id+'" aria-pressed="'+(L.pending===o.id)+'">'+(o.photo?'<span class="pic">'+photoHtml(o)+'</span>':'')+'<span class="cap"><span>'+esc(o.name)+'</span><span class="tick"></span></span></button>'}).join('')
       +'</div><div class="row"><button class="btn primary" id="bSend"'+(L.pending==null||L.busy?' disabled':'')+'>'
       +(L.confirming?'ยืนยันส่งจริง ย้อนกลับไม่ได้':'ส่งโหวต')+'</button>'
       +(L.confirming?'<button class="btn ghost" id="bBack">เปลี่ยนใจ</button>':'')+'</div></section>';
@@ -694,9 +664,8 @@ function resultHtml(P){
   var X=P.reveal,shown=X.shown;
   var res=pickWinner(totals(P,shown),X.tie_seed);
   var why={score:'ชนะด้วยคะแนนรวมสูงสุด',voters:'คะแนนรวมเท่ากัน ตัดสินด้วยจำนวนคนโหวตที่มากกว่า',random:'เสมอทั้งคะแนนและจำนวนคน ให้ดวงตัดสิน'}[res.why];
-  var left=X.leftover.map(function(id){var r=R(id);return r.name_m===r.name_f?r.name_m.replace('(ชื่อ)','ใคร'):r.name_m+' / '+r.name_f}).join(', ');
   var h='<div class="win" data-win="'+P.id+'" style="border:3px solid var(--ink);border-radius:18px;padding:12px;margin-top:10px">'
-    +'<div class="winpic">'+photoHtml(P.options[res.w.i])+'</div><h2>'+esc(res.w.name)+' ชนะ!</h2>'
+    +(P.options[res.w.i].photo?'<div class="winpic">'+photoHtml(P.options[res.w.i])+'</div>':'')+'<h2>'+esc(res.w.name)+' ชนะ!</h2>'
     +'<p class="why">รวม '+sgn(res.w.total)+' คะแนน จาก '+res.w.voters+' คน · '+why+'</p></div>'
     +'<div style="margin-top:12px">'+board(P,shown,true,X.tie_seed)+'</div>'
     +'<div class="rg">'+shown.map(function(p){
@@ -706,7 +675,6 @@ function resultHtml(P){
         +'<span class="chip '+(p.weight<0?'neg':'pos')+'">'+sgn(p.weight)+' คะแนน</span>'
         +'<span class="vt">โหวต '+esc(o?o.name:'-')+'</span></div>';
     }).join('')+'</div>';
-  if(X.leftover.length)h+='<p class="note">การ์ดปริศนา (บทบาทที่ไม่มีใครสุ่มได้): <b>'+esc(left)+'</b></p>';
   h+='<div class="row"><button class="btn" data-copy="'+P.id+'">คัดลอกสรุปบทบาท</button></div>'
     +'<textarea class="copybox" data-copybox="'+P.id+'" readonly hidden aria-label="สรุปบทบาท"></textarea>';
   return h;
@@ -746,12 +714,20 @@ function loadBill(){
     L.billRaw=raw;L.bill=j;if(L.tab==='bill'&&!editing())renderBill();
   }).catch(function(e){setStatus(e.message,true)});
 }
-function billAct(method,path,body){
-  return api(method,path,body).then(function(j){L.billRaw='';return loadBill().then(function(){return j})})
+function billAct(method,path,body,raw){
+  return api(method,path,body,raw).then(function(j){L.billRaw='';return loadBill().then(function(){return j})})
     .catch(function(e){setStatus(e.message,true);L.errUntil=Date.now()+4000;throw e});
 }
-function newForm(){var f={id:null,title:'',amount:'',payer:(L.bill&&L.bill.me)||'',mode:'equal',sel:{},cust:{},note:''};
+function newForm(){var f={id:null,title:'',amount:'',payer:(L.bill&&L.bill.me)||'',mode:'equal',sel:{},cust:{},note:'',receipt:null,file:null,fileUrl:'',dropReceipt:false};
   (L.bill?L.bill.players:[]).forEach(function(p){f.sel[p.id]=true});return f}
+function receiptField(f,B){
+  if(!B.uploads)return '';
+  var src=f.fileUrl||(!f.dropReceipt&&f.receipt)||'';
+  return '<div class="fld" style="display:grid;gap:6px;margin-top:8px">รูปใบเสร็จ (ไม่ใส่ก็ได้)'
+    +(src?'<span class="rcpt"><img src="'+esc(src)+'" alt="รูปใบเสร็จ"></span>':'')
+    +'<div class="row" style="margin-top:0"><label class="btn up">'+(src?'เปลี่ยนรูป':'แนบรูป')+'<input type="file" accept="image/*" id="bReceipt" aria-label="แนบรูปใบเสร็จ"></label>'
+    +(src?'<button class="btn ghost" id="bDropReceipt">เอารูปออก</button>':'')+'</div></div>';
+}
 function pName(id){var p=L.bill.players.filter(function(x){return x.id===id})[0];return p?p.name:'(ออกจากห้องแล้ว)'}
 function formHtml(){
   var B=L.bill,f=L.bf,P=B.players;
@@ -769,14 +745,15 @@ function formHtml(){
   return '<section class="card"><h2>'+(f.id?'แก้รายการ':'เพิ่มรายการที่จ่าย')+'</h2>'
     +'<label class="fld" style="display:grid;gap:6px">รายการ<input class="in" data-f="title" maxlength="60" placeholder="เช่น ค่าที่พัก" value="'+esc(f.title)+'"></label>'
     +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">ยอดรวม (บาท)<input class="in" data-f="amount" inputmode="decimal" placeholder="0" value="'+esc(f.amount)+'"></label>'
-    +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">ใครจ่ายก่อน<select class="in" data-f="payer">'
-    +P.map(function(p){return '<option value="'+p.id+'"'+(p.id===f.payer?' selected':'')+'>'+esc(p.name)+(p.id===B.me?' (คุณ)':'')+'</option>'}).join('')+'</select></label>'
+    +'<div class="fld" style="display:grid;gap:6px;margin-top:8px">ใครจ่ายก่อน<div class="plist" role="radiogroup">'
+    +P.map(function(p){var on=p.id===f.payer;return '<label class="chip'+(on?' ok':'')+'"><input type="radio" name="bpayer" data-f="payer" value="'+p.id+'"'+(on?' checked':'')+'> '+esc(p.name)+(p.id===B.me?' (คุณ)':'')+'</label>'}).join('')+'</div></div>'
     +'<div class="row"><button class="btn'+(f.mode==='equal'?' primary':'')+'" data-mode="equal">หารเท่ากัน</button><button class="btn'+(f.mode==='custom'?' primary':'')+'" data-mode="custom">กำหนดเอง</button></div>'
     +'<div style="margin-top:10px">'+split+'</div>'
     +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">โน้ต (ไม่ใส่ก็ได้)<input class="in" data-f="note" maxlength="200" value="'+esc(f.note)+'"></label>'
+    +receiptField(f,B)
     +'<div class="row"><button class="btn primary" id="bSaveExp"'+(B.locked?' disabled':'')+'>'+(f.id?'บันทึก':'เพิ่มรายการ')+'</button>'
     +(f.id?'<button class="btn ghost" id="bCancelExp">ยกเลิก</button>':'')+'</div>'
-    +(B.locked?'<p class="note warn">มีคนกดจ่ายแล้ว แก้บิลไม่ได้</p>':'<p class="note">เพิ่มหรือแก้รายการแล้ว ทุกคนต้องกดยืนยันใหม่</p>')+'</section>';
+    +(B.locked?'<p class="note warn">มีคนกดได้รับเงินแล้ว แก้บิลไม่ได้</p>':'<p class="note">เพิ่มหรือแก้รายการแล้ว ทุกคนต้องกดยืนยันใหม่</p>')+'</section>';
 }
 function summaryHtml(){
   var B=L.bill,rows=B.summary.filter(function(s){return s.involved});
@@ -786,15 +763,16 @@ function summaryHtml(){
     +'<table class="btab"><thead><tr><th>ชื่อ</th><th>จ่ายไป</th><th>ส่วนของตัวเอง</th><th>สุทธิ</th></tr></thead><tbody>'
     +rows.map(function(s){return '<tr><td>'+(s.confirmed?'✓ ':'')+esc(pName(s.id))+(s.id===B.me?' (คุณ)':'')+'</td><td>'+baht(s.paid)+'</td><td>'+baht(s.owe)+'</td><td><span class="chip '+(s.net<0?'neg':'pos')+'">'+(s.net>0?'+':'')+baht(s.net)+'</span></td></tr>'}).join('')
     +'</tbody></table><p class="note">+ ได้เงินคืน · − ต้องจ่ายเพิ่ม · ✓ ยืนยันแล้ว ('+rows.filter(function(s){return s.confirmed}).length+'/'+rows.length+')</p>';
-  if(me&&me.involved)h+='<div class="row"><button class="btn'+(me.confirmed?'':' primary')+'" id="bConfirm" data-on="'+(me.confirmed?0:1)+'"'+(me.confirmed&&B.locked?' disabled':'')+'>'+(me.confirmed?'ยืนยันแล้ว ✓ (กดเพื่อยกเลิก)':'ยืนยัน ยอดของฉันถูกต้อง')+'</button></div>';
+  if(me&&me.involved)h+='<div class="row"><button class="btn'+(me.confirmed?'':' primary')+'" id="bConfirm" data-on="'+(me.confirmed?0:1)+'"'+(me.confirmed&&B.locked?' disabled':'')+'>'+(me.confirmed?'ยกเลิก ยังมียอดไม่ถูก':'ยืนยัน ยอดของฉันถูกต้อง')+'</button></div>';
   if(!B.all_confirmed){h+='<p class="note">รอทุกคนกดยืนยัน แล้วจะขึ้นว่าใครต้องโอนให้ใคร</p></section>';return h}
   if(!B.transfers.length)return h+'<p class="note">ไม่มีใครต้องโอน</p></section>';
   var done=B.transfers.filter(function(t){return t.paid}).length;
   h+='<h2 style="margin-top:16px">ใครโอนให้ใคร</h2>'+B.transfers.map(function(t){
-    var can=B.admin||B.me===t.from||B.me===t.to;
+    var can=B.admin||B.me===t.to;
+    var st=t.paid?'ได้รับแล้ว ✓':B.me===t.from?'รอ '+esc(pName(t.to))+' ยืนยัน':'ยังไม่ได้รับ';
     return '<div class="xfer'+(t.paid?' done':'')+'"><span><b>'+esc(pName(t.from))+'</b> → <b>'+esc(pName(t.to))+'</b></span><b>'+baht(t.amount)+' บาท</b>'
-      +(can?'<button class="btn'+(t.paid?' ghost':' primary')+'" data-paid=\''+esc(JSON.stringify({from_id:t.from,to_id:t.to,amount:t.amount,on:!t.paid}))+'\'>'+(t.paid?'จ่ายแล้ว ✓':'จ่ายแล้ว')+'</button>':'<span class="chip'+(t.paid?' ok':'')+'">'+(t.paid?'จ่ายแล้ว':'ยังไม่จ่าย')+'</span>')+'</div>';
-  }).join('')+'<p class="note'+(done===B.transfers.length?'':'')+'">'+(done===B.transfers.length?'เคลียร์ครบแล้ว 🎉':'จ่ายแล้ว '+done+'/'+B.transfers.length)+'</p></section>';
+      +(can?'<button class="btn'+(t.paid?' ghost':' primary')+'" data-paid=\''+esc(JSON.stringify({from_id:t.from,to_id:t.to,amount:t.amount,on:!t.paid}))+'\'>'+(t.paid?'ได้รับแล้ว ✓':'ได้รับแล้ว')+'</button>':'<span class="chip'+(t.paid?' ok':'')+'">'+st+'</span>')+'</div>';
+  }).join('')+'<p class="note'+(done===B.transfers.length?'':'')+'">'+(done===B.transfers.length?'เคลียร์ครบแล้ว 🎉':'ได้รับแล้ว '+done+'/'+B.transfers.length)+'</p></section>';
   return h;
 }
 function expListHtml(){
@@ -805,6 +783,7 @@ function expListHtml(){
     return '<details class="hist"><summary><b>'+esc(e.title)+'</b> · '+baht(e.amount)+' บาท<br><small>'+esc(pName(e.payer))+' จ่าย · '+(e.mode==='equal'?'หารเท่า ':'กำหนดเอง ')+ids.length+' คน</small></summary>'
       +'<div class="plist" style="margin-top:8px">'+ids.map(function(id){return '<span class="chip">'+esc(pName(id))+' '+baht(e.shares[id])+'</span>'}).join('')+'</div>'
       +(e.note?'<p class="note">'+esc(e.note)+'</p>':'')
+      +(e.receipt?'<a class="rcpt" href="'+esc(e.receipt)+'" target="_blank" rel="noopener"><img loading="lazy" src="'+esc(e.receipt)+'" alt="รูปใบเสร็จ '+esc(e.title)+'"></a>':'')
       +(can?'<div class="row"><button class="btn" data-edit="'+e.id+'">แก้</button><button class="btn ghost" data-delexp="'+e.id+'">ลบ</button></div>':'')+'</details>';
   }).join('')+'</section>';
 }
@@ -822,7 +801,11 @@ function saveExp(){
   if(f.mode==='equal')Object.keys(f.sel).forEach(function(k){if(f.sel[k])shares[k]=1});
   else Object.keys(f.cust).forEach(function(k){var s=toSat(f.cust[k]);if(s)shares[k]=s});
   var body={title:f.title,amount:amt,payer_id:f.payer,mode:f.mode,shares:shares,note:f.note};
-  (f.id?billAct('PUT','/api/expenses/'+f.id,body):billAct('POST','/api/expenses',body)).then(function(){L.bf=newForm();renderBill()});
+  (f.id?billAct('PUT','/api/expenses/'+f.id,body):billAct('POST','/api/expenses',body)).then(function(j){
+    var id=f.id||j.id;
+    if(f.file){setStatus('กำลังอัปโหลดรูป…');return billAct('PUT','/api/expenses/'+id+'/receipt',undefined,f.file).then(function(){setStatus('')})}
+    if(f.dropReceipt&&f.receipt)return billAct('DELETE','/api/expenses/'+id+'/receipt');
+  }).then(function(){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill()},function(){});
 }
 $('#v-bill').addEventListener('input',function(e){
   var t=e.target,f=L.bf;if(!f)return;
@@ -836,20 +819,23 @@ $('#v-bill').addEventListener('input',function(e){
 $('#v-bill').addEventListener('change',function(e){
   var t=e.target,f=L.bf;if(!f)return;
   if(t.dataset.sel){f.sel[t.dataset.sel]=t.checked;renderBill();return}
-  if(t.dataset.f==='payer')f.payer=t.value;
+  if(t.dataset.f==='payer'){f.payer=t.value;renderBill();return}
+  if(t.id==='bReceipt'&&t.files&&t.files[0]){
+    shrink(t.files[0],1200,function(blob){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);f.file=blob;f.fileUrl=URL.createObjectURL(blob);f.dropReceipt=false;renderBill()});return}
 });
 $('#v-bill').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b||!L.bill)return;
   var f=L.bf;
   if(b.dataset.mode){f.mode=b.dataset.mode;renderBill();return}
   if(b.id==='bSaveExp'){saveExp();return}
-  if(b.id==='bCancelExp'){L.bf=newForm();renderBill();return}
+  if(b.id==='bCancelExp'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill();return}
+  if(b.id==='bDropReceipt'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);f.file=null;f.fileUrl='';f.dropReceipt=!!f.receipt;renderBill();return}
   if(b.id==='bConfirm'){billAct('POST','/api/bill/confirm',{on:b.dataset.on==='1'});return}
-  if(b.dataset.paid){var p=JSON.parse(b.dataset.paid);if(p.on||confirm('ยกเลิก "จ่ายแล้ว"?'))billAct('POST','/api/bill/paid',p);return}
+  if(b.dataset.paid){var p=JSON.parse(b.dataset.paid);if(p.on||confirm('ยกเลิก "ได้รับแล้ว"?'))billAct('POST','/api/bill/paid',p);return}
   if(b.dataset.delexp){if(confirm('ลบรายการนี้?'))billAct('DELETE','/api/expenses/'+b.dataset.delexp);return}
   if(b.dataset.edit){
     var x=L.bill.expenses.filter(function(e){return String(e.id)===b.dataset.edit})[0];if(!x)return;
-    var nf={id:x.id,title:x.title,amount:String(x.amount/100),payer:x.payer,mode:x.mode,sel:{},cust:{},note:x.note};
+    var nf={id:x.id,title:x.title,amount:String(x.amount/100),payer:x.payer,mode:x.mode,sel:{},cust:{},note:x.note,receipt:x.receipt,file:null,fileUrl:'',dropReceipt:false};
     Object.keys(x.shares).forEach(function(k){nf.sel[k]=true;nf.cust[k]=String(x.shares[k]/100)});
     L.bf=nf;renderBill();window.scrollTo({top:0,behavior:'smooth'});return}
 });

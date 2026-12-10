@@ -1,4 +1,4 @@
-# ศึกโหวตทริป (friend-trip)
+# ทริปป่วน (friend-trip)
 
 เว็บโหวตเลือกทริปในกลุ่มเพื่อน ทุกคนสุ่มได้ตัวละคร (บทบาท) ที่มีน้ำหนักเสียงไม่เท่ากัน
 คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน ใครได้บทบาทอะไรและโหวตอะไร ถูกซ่อนไว้จนทุกคนโหวตครบ
@@ -36,6 +36,8 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 | `DB_SSLMODE` | ค่าเริ่มต้น `require` |
 | `DB_SCHEMA` | schema ที่เก็บตาราง ค่าเริ่มต้น `friendtrip` |
 | `DB_POOL_MAX` | จำนวน connection สูงสุด ค่าเริ่มต้น 5 |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_ENDPOINT_URL`, `S3_REGION` | ที่เก็บรูปใบเสร็จ (Supabase Storage แบบ S3) ใช้ key ชุดเดียวกับ badminton-rank |
+| `S3_BUCKET` | bucket แบบ private ชื่อ `friend-trip` ถ้าไม่ตั้ง ช่องแนบรูปใบเสร็จจะถูกซ่อน |
 | `ADMIN_KEY` | รหัสเข้าแท็บแอดมิน ถ้าไม่ตั้ง จะเข้าแท็บแอดมินไม่ได้ |
 
 `.env` อยู่ใน `.gitignore` แล้ว ห้าม commit

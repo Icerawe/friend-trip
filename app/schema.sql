@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 
 -- Every share is stored as a number, also for 'equal', so the summary is a plain SUM.
+-- trip number: +1 every time the admin clears the bill (end of trip); receipt files are grouped by it
+ALTER TABLE room ADD COLUMN IF NOT EXISTS trip_id int NOT NULL DEFAULT 1;
+
+-- optional receipt photo, stored in S3 (app/storage.py); the row only keeps the object key
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS receipt_key  text;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS receipt_mime text;
+
 CREATE TABLE IF NOT EXISTS expense_shares (
   expense_id int  NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
   player_id  uuid NOT NULL REFERENCES players(id),
