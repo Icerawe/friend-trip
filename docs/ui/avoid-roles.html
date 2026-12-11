@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="sticker">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mockup: เลือกบทที่ไม่อยากได้ก่อนสุ่ม</title>
+<link rel="stylesheet" href="../../app/static/css/tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Mali:wght@500;700&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:var(--wa-bg);--ink:var(--wa-text);--card:var(--wa-surface);--soft:var(--wa-surface-2);--muted:var(--wa-muted);--sun:var(--wa-primary);--mint:var(--wa-success);--tomato:var(--wa-danger);--pink:var(--wa-warning);--display:var(--wa-font-display);--body:var(--wa-font-body)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);background-image:radial-gradient(rgba(59,42,34,.07) 1.5px,transparent 1.5px);background-size:22px 22px;color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55;-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);margin:0;line-height:1.2;text-wrap:balance}
+p{margin:0}
+/* ---- mockup controls (not part of the app) ---- */
+.ctl{max-width:390px;margin:0 auto;padding:12px 16px 0;display:grid;gap:8px;font-size:13px}
+.ctl b{font-family:var(--display)}
+.ctl .grp{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ctl .grp>span{color:var(--muted);min-width:52px}
+.tg{font:700 13px var(--display);padding:4px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--card);color:var(--ink);cursor:pointer}
+.tg[aria-pressed="true"]{background:var(--sun)}
+.tg:focus-visible,.btn:focus-visible,.rolebtn:focus-visible,.info:focus-visible,.in:focus-visible,.seg label:focus-within{outline:3px solid var(--pink);outline-offset:2px}
+/* ---- app styles (copied from app/static/index.html) ---- */
+main{max-width:390px;margin:0 auto;padding:4px 16px 56px}
+.top{display:flex;align-items:center;gap:12px;max-width:390px;margin:0 auto;padding:14px 16px 0}
+.top img{width:52px;height:56px;object-fit:contain}
+.top h1{font-size:26px}
+.top p{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:3px solid var(--ink);border-radius:22px;box-shadow:0 5px 0 var(--ink);padding:16px;margin-top:16px}
+.card h2{font-size:22px;margin-bottom:10px}
+.btn{font:700 16px var(--display);padding:10px 16px;border:3px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn.primary{background:var(--sun)}
+.note{font-size:14px;color:var(--muted);margin-top:8px}
+.in{font:inherit;color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:10px;padding:6px 10px;min-width:0;width:100%}
+.fld{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
+.seg{display:flex;gap:10px;margin:8px 0 14px}
+.seg label{flex:1;display:grid;justify-items:center;gap:4px;border:3px solid var(--ink);border-radius:18px;padding:8px;cursor:pointer;font:700 16px var(--display);background:var(--paper)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--sun);box-shadow:0 4px 0 var(--ink)}
+.seg img{width:64px;height:84px;object-fit:contain}
+.msg{border:3px solid var(--ink);border-radius:18px;padding:12px 14px;background:#FFD9D3;font-weight:600;margin-top:12px}
+.msg[hidden]{display:none}
+/* ---- new: avoid-roles ---- */
+.avoid{margin-top:4px;border-top:2px dashed var(--soft);padding-top:14px}
+.avoid-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.avoid-h h3{font-size:18px;white-space:nowrap;min-width:0}
+.avoid-h .count{white-space:nowrap;flex-shrink:0}
+.count{font:700 14px var(--display);border:2px solid var(--ink);border-radius:999px;padding:1px 12px;background:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.count.full{background:var(--pink)}
+.avoid .sub{font-size:13px;color:var(--muted);margin:4px 0 10px}
+.rlist{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.ritem{border:3px solid var(--ink);border-radius:16px;background:var(--paper);transition:opacity .15s}
+.ritem.sel{background:var(--pink);box-shadow:0 3px 0 var(--ink)}
+.ritem.dim{opacity:.4}
+.rrow{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:stretch}
+.rolebtn{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px minmax(0,1fr) 24px;align-items:center;gap:10px;padding:6px 6px 6px 10px;min-height:56px;border-radius:13px}
+.rolebtn[aria-disabled="true"]{cursor:not-allowed}
+.rolebtn img{width:40px;height:54px;object-fit:contain}
+.rolebtn .t{display:grid;min-width:0}
+.rolebtn .t b{font:700 15px var(--display);line-height:1.25}
+.rolebtn .t small{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ritem.sel .t small{color:var(--ink)}
+.rolebtn .box{width:24px;height:24px;border:3px solid var(--ink);border-radius:8px;background:var(--card);display:grid;place-items:center;font:700 14px/1 var(--display)}
+.ritem.sel .box{background:var(--ink);color:var(--pink)}
+.info{all:unset;box-sizing:border-box;cursor:pointer;display:grid;place-items:center;border-left:2px dashed var(--ink);border-radius:0 13px 13px 0}
+.info span{width:26px;height:26px;border:2px solid var(--ink);border-radius:50%;display:grid;place-items:center;font:700 14px var(--display);background:var(--card)}
+.info[aria-expanded="true"] span{background:var(--sun)}
+.full-duty{border-top:2px dashed var(--ink);padding:8px 12px 10px 60px;font-size:14px}
+.full-duty[hidden]{display:none}
+.hint{font-size:13px;color:var(--muted);margin-top:10px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="ctl" aria-label="ตัวควบคุม mockup (ไม่ใช่ส่วนของแอป)">
+  <div class="grp"><span>หน้าจอ</span>
+    <button class="tg" data-screen="join" aria-pressed="true">เข้าทริป (สร้างตัวละคร)</button></div>
+  <div class="grp"><span>สถานะ</span>
+    <button class="tg" id="tgErr" aria-pressed="false">แสดง error 409</button></div>
+</div>
+
+<header class="top">
+  <img src="../../app/static/images/mystery.webp" alt="">
+  <div><h1>ทริปป่วน</h1><p id="sub"></p></div>
+</header>
+
+<main>
+  <section class="card" id="card">
+    <h2 id="title"></h2>
+    <p class="note" id="lead" style="margin:0 0 8px"></p>
+    <label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นในทริป<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ" value="บอบอ"></label>
+    <p class="fld" style="margin-top:14px">เลือกเพศของตัวละคร</p>
+    <div class="seg">
+      <label><input type="radio" name="g" value="m" checked><img src="../../app/static/images/guide_m.webp" alt="">ชาย</label>
+      <label><input type="radio" name="g" value="f"><img src="../../app/static/images/guide_f.webp" alt="">หญิง</label>
+    </div>
+
+    <div class="avoid">
+      <div class="avoid-h"><h3 id="avoidH">บทที่ไม่อยากได้</h3><span class="count" id="count" aria-live="polite">เลือกแล้ว 0/2</span></div>
+      <p class="sub">ไม่บังคับ เลือกได้สูงสุด 2 บท ระบบจะไม่สุ่มบทนี้ให้คุณ ไม่มีใครเห็นว่าคุณเลือกอะไร</p>
+      <ul class="rlist" id="rlist"></ul>
+      <p class="hint">แตะแถวเพื่อเลือก/ยกเลิก · แตะปุ่ม i เพื่อดูหน้าที่เต็ม</p>
+    </div>
+
+    <div class="msg" id="err" role="alert" hidden>บทที่ยังว่างอยู่ตรงกับบทที่คุณไม่อยากได้ทั้งหมด ลองเอาออก 1 บท หรือให้แอดมินเพิ่มช่องบทบาท</div>
+    <button class="btn primary" id="go" style="width:100%;margin-top:14px"></button>
+  </section>
+</main>
+
+<script>
+var ROLES=[{"id": "guide", "name_m": "อินฟูนักเที่ยว", "name_f": "อินฟูนักเที่ยว", "duty": "นำเที่ยว ถือตารางทริป ปลุกทุกคนตอนเช้า ต้อนคนขึ้นรถ นับหัว"}, {"id": "rider", "name_m": "แว้น", "name_f": "สก๊อย", "duty": "ซื้อตั๋วเครื่องบินและตั๋วเดินทาง ติดต่อรถตู้และเรือ เรียก Grab"}, {"id": "loan", "name_m": "เจ้าพ่อเงินกู้", "name_f": "เจ้าแม่เงินกู้", "duty": "เก็บเงินกองกลาง แลกเงิน จดค่าใช้จ่ายใน Splitwise หารบิล ทวงเงิน"}, {"id": "diplomat", "name_m": "ลูกท่านทูต", "name_f": "ลูกท่านทูต", "duty": "คุยกับ ตม. คุยกับร้านอาหาร ต่อราคา จองโต๊ะ เคลียร์ปัญหากับโรงแรม"}, {"id": "photo", "name_m": "ช่างภาพไม่รับค่าจ้าง", "name_f": "ช่างภาพไม่รับค่าจ้าง", "duty": "ถ่ายรูปทุกคนทุกมุม ถ่ายซ้ำจนกว่าจะสวย ตัวเองไม่อยู่ในรูปสักใบ"}, {"id": "foodie", "name_m": "นักกินทีมชาติ", "name_f": "นักกินทีมชาติ", "duty": "หาร้านทุกมื้อ ต้องชิมก่อนทุกคน"}, {"id": "wiki", "name_m": "อาจารย์วิกิพีเดีย", "name_f": "อาจารย์วิกิพีเดีย", "duty": "อ่านประวัติสถานที่ให้ฟังทุกจุด ปล่อยข้อเท็จจริงที่ไม่มีใครขอ ตอบคำถามที่ไม่มีใครถาม"}, {"id": "doctor", "name_m": "หมอเถื่อน", "name_f": "หมอเถื่อน", "duty": "พกยา ครีมกันแดด ดูแลเรื่องประกันเดินทาง ดูแลคนเมา"}, {"id": "house", "name_m": "พ่อบ้านจำเป็น", "name_f": "แม่บ้านจำเป็น", "duty": "จองที่พัก เช็กอินเช็กเอาต์ แจกกุญแจ จัดห้อง ไล่เก็บผ้าขนหนู เช็กไดร์เป่าผมกับปลั๊ก"}, {"id": "guard", "name_m": "รปภ.", "name_f": "รปภ.", "duty": "ดูแลของมีค่า ล็อกวิลล่า เช็กว่าไม่มีใครลืมของ"}, {"id": "coder", "name_m": "โปรแกรมเมอร์มือ 1", "name_f": "โปรแกรมเมอร์มือ 1", "duty": "ดูแลซิม/eSIM ไวไฟ แบตสำรอง และสายชาร์จของทุกคน โหลดแผนที่ออฟไลน์กับแอปแปลภาษา แก้มือถือเพื่อนที่พัง ตอบทุกปัญหาว่า \"ลองรีสตาร์ทหรือยัง\""}, {"id": "local", "name_m": "โสเภณี", "name_f": "โสเภณี", "duty": "ถามทาง ถามคนท้องถิ่นหาร้านลับ"}, {"id": "dj", "name_m": "ดีเจประจำรถตู้", "name_f": "ดีเจประจำรถตู้", "duty": "คุมเพลง คุมไมค์ ชวนเล่นเกมบนรถ ห้ามให้เงียบเกิน 5 นาที"}, {"id": "follower", "name_m": "เด็กอ้วนตาใส", "name_f": "เด็กอ้วนตาใส", "duty": "ผู้ตามประจำทริป เดินตามต้อยๆ ตอบรับทุกคำสั่ง ไม่ตัดสินใจเอง ไม่ให้ประโยชน์ ไม่ให้โทษ เป็นลูกกระจ๊อกของทุกคน"}, {"id": "beggar", "name_m": "ขอทาน", "name_f": "ขอทาน", "duty": "แบกของกองกลาง ขอส่วนลดหรือของแถมทุกร้าน กินอาหารที่เหลือให้หมดโต๊ะ"}];
+var P5=['guide','loan','rider','photo','foodie'];
+var screen='join',gender='m',sel=[],openInfo=null,err=false;
+var $=function(s){return document.querySelector(s)};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function list(){return screen==='create'?ROLES.filter(function(r){return P5.indexOf(r.id)>=0}):ROLES}
+function nm(r){return gender==='f'?r.name_f:r.name_m}
+function render(){
+  var L=list();
+  sel=sel.filter(function(id){return L.some(function(r){return r.id===id})});
+  var full=sel.length>=2;
+  $('#title').textContent=screen==='create'?'สร้างทริปใหม่':'เข้าทริป เชียงใหม่ปีใหม่';
+  $('#sub').textContent=screen==='create'?'สร้างทริปใหม่':'เข้าทริป';
+  $('#lead').textContent=screen==='create'?'คุณเป็นเจ้าของทริปและได้บทบาทเหมือนเพื่อน ทริปใหม่เปิดบทชุด 5 คน':'ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง';
+  $('#go').textContent=screen==='create'?'สร้างทริปและสุ่มบทบาท':'เข้าทริปและสุ่มบทบาท';
+  var c=$('#count');c.textContent='เลือกแล้ว '+sel.length+'/2';c.className='count'+(full?' full':'');
+  $('#rlist').innerHTML=L.map(function(r){
+    var on=sel.indexOf(r.id)>=0,dim=full&&!on,op=openInfo===r.id;
+    return '<li class="ritem'+(on?' sel':'')+(dim?' dim':'')+'"><div class="rrow">'
+      +'<button class="rolebtn" data-id="'+r.id+'" role="checkbox" aria-checked="'+on+'"'+(dim?' aria-disabled="true"':'')+'>'
+      +'<img src="../../app/static/images/'+r.id+'_'+gender+'.webp" alt=""><span class="t"><b>'+esc(nm(r))+'</b><small>'+esc(r.duty)+'</small></span>'
+      +'<span class="box" aria-hidden="true">'+(on?'✕':'')+'</span></button>'
+      +'<button class="info" data-info="'+r.id+'" aria-expanded="'+op+'" aria-label="ดูหน้าที่เต็มของ '+esc(nm(r))+'"><span>i</span></button></div>'
+      +'<div class="full-duty"'+(op?'':' hidden')+'>'+esc(r.duty)+'</div></li>'}).join('');
+  $('#err').hidden=!err;$('#tgErr').setAttribute('aria-pressed',err);
+  document.querySelectorAll('[data-screen]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.screen===screen)});
+}
+$('#rlist').addEventListener('click',function(e){
+  var i=e.target.closest('[data-info]');
+  if(i){openInfo=openInfo===i.dataset.info?null:i.dataset.info;render();var n=document.querySelector('[data-info="'+i.dataset.info+'"]');n&&n.focus();return}
+  var b=e.target.closest('[data-id]');if(!b)return;
+  var id=b.dataset.id,k=sel.indexOf(id);
+  if(k>=0)sel.splice(k,1);else if(sel.length<2)sel.push(id);else return;
+  err=false;render();document.querySelector('[data-id="'+id+'"]').focus();
+});
+document.querySelectorAll('[data-screen]').forEach(function(b){b.onclick=function(){screen=b.dataset.screen;openInfo=null;err=false;render()}});
+$('#tgErr').onclick=function(){err=!err;render();if(err)$('#err').scrollIntoView({block:'center',behavior:'smooth'})};
+document.querySelectorAll('input[name=g]').forEach(function(r){r.onchange=function(){gender=r.value;render()}});
+$('#go').onclick=function(){if(sel.length===2||sel.length===1){err=true}else err=false;render()};
+render();
+</script>
+</body>
+</html>
