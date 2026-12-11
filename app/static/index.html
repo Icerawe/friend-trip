@@ -105,6 +105,7 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
 .chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600;background:var(--soft)}
 .chip.ok{background:var(--mint)}
+.chip:has(input:disabled){opacity:.5;cursor:not-allowed}
 .chip.pos{background:var(--mint)}
 .chip.neg{background:var(--tomato);color:#fff}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
@@ -122,6 +123,7 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .rrow .duty{grid-column:1/-1;font-size:13px;color:var(--muted)}
 @media(max-width:560px){.rrow{grid-template-columns:auto 1fr}.rnum{grid-column:1/-1}}
 .orow{display:flex;gap:8px;margin-bottom:8px}
+.orow .in{flex:1 1 0;min-width:0}.orow .btn{flex:none;white-space:nowrap;padding-left:10px;padding-right:10px}
 .sw{display:grid!important;grid-template-columns:auto auto;gap:2px 6px!important;align-items:center;justify-items:start!important;color:var(--ink)!important}
 .sw input{width:20px;height:20px;accent-color:var(--mint)}
 .sw small{grid-column:1/-1;font-size:11px;font-weight:400;color:var(--muted)}
@@ -262,6 +264,9 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .tl-frm{display:grid;gap:12px}
 .tl-frm label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
 .tl-two{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:10px}
+.tl-half{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end}
+.tl-half .in[type=date]{min-width:0;width:100%;-webkit-appearance:none;appearance:none}
+.tl-btns{display:flex;gap:6px}.tl-btns .btn{flex:1 1 0;min-width:0;padding-left:6px;padding-right:6px;white-space:nowrap}.tl-btns .btn[hidden]{display:none}
 .tl-fx{background:var(--soft);border:2px dashed var(--ink);border-radius:12px;padding:8px 10px;font-size:14px}
 .tl-fx .r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tl-fx .in{width:110px;padding:2px 8px}
@@ -361,9 +366,11 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .bscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .btab td:not(:first-child),.btab th:not(:first-child){white-space:nowrap}
 @media (max-width:420px){.btab{font-size:12.5px}.btab th,.btab td{padding:6px 3px}}
-.xfer{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:2px solid var(--soft)}
+.xfer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:2px solid var(--soft)}
+.xfer>span:first-child{grid-column:1/-1}.xfer>:last-child{justify-self:end}
 .xfer.done{opacity:.6}
 .xfer .btn{padding:4px 12px;font-size:14px}
+.xfer .chip{font-size:11px;padding:1px 8px;white-space:nowrap;font-weight:500}
 .rcpt{display:block;width:120px;margin-top:8px;border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:var(--soft)}
 .rcpt img{display:block;width:100%;height:auto;max-height:160px;object-fit:cover}
 </style>
@@ -387,7 +394,7 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
   .tab{min-width:0;padding:10px 6px;font-size:14px}
   .hero h2,.win h2{font-size:24px}
   .face.front img{width:150px;height:200px}
-  .orow{flex-wrap:wrap}.orow .in{flex:1 1 140px}
+  .orow .thumb{width:44px}
 }
 button,.opt,.flip,.seg label,.tab{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .irow.mine{background:var(--sun);border-radius:12px;padding:6px 8px;border-top-color:transparent}
@@ -519,7 +526,7 @@ function pollAdminHtml(){
       +'<label class="btn up">รูป<input type="file" accept="image/*" data-up="'+o.id+'" aria-label="อัปโหลดรูปของตัวเลือกที่ '+(i+1)+'"></label>'
       +'<button class="btn" data-del="'+o.id+'" aria-label="ลบตัวเลือก"'+(canDel?'':' disabled')+'>ลบ</button></div>';
   }).join('')||'<p class="note">ยังไม่มีตัวเลือก</p>';
-  var h='<section class="card" data-fold="poll" data-sum="'+esc(STATUS_TH[P.status]+' · '+P.title+(P.status==='draft'?'':' · โหวตแล้ว '+votedCount()+'/'+n))+'"><h2>เรื่องที่จะโหวต <span class="chip'+(P.status==='open'?' ok':'')+'" style="vertical-align:middle">'+STATUS_TH[P.status]+'</span></h2>'
+  var h='<section class="card" data-fold="poll" data-sum="'+esc(STATUS_TH[P.status]+' · '+P.title+(P.status==='draft'?'':' · โหวตแล้ว '+votedCount()+'/'+n))+'"><h2>เรื่องที่จะโหวต</h2>'
     +'<label class="fld" for="pollName" style="display:grid;gap:6px">หัวข้อ<input class="in" id="pollName" data-poll="'+P.id+'" maxlength="80" value="'+esc(P.title)+'"></label>'
     +'<p class="fld" style="margin-top:12px">ตัวเลือก</p>'+opts
     +'<div class="row"><button class="btn" id="bAdd"'+(editable&&P.options.length<6&&!L.addBusy?'':' disabled')+'>'+(L.addBusy?'กำลังเพิ่ม…':'เพิ่มตัวเลือก')+'</button></div>'
@@ -574,7 +581,7 @@ function renderAdmin(){
    +'<p class="'+snc+'">'+esc(sn)+'</p>'
    +'<div class="fld" style="display:grid;gap:6px;margin-top:12px">คะแนนบทบาท<div class="plist" role="radiogroup" aria-label="วิธีให้คะแนนบทบาท">'
    +[['fixed','กำหนดคะแนนเอง'],['random','สุ่มทุกวัน']].map(function(m){var on=S.score_mode===m[0];return '<label class="chip'+(on?' ok':'')+'"><input type="radio" name="scoreMode" value="'+m[0]+'"'+(on?' checked':'')+(busyPoll?' disabled':'')+'> '+m[1]+'</label>'}).join('')
-   +'</div>'+(busyPoll?'<small class="note" style="margin:0">ปิดเรื่องที่กำลังโหวตก่อน ถึงจะเปลี่ยนได้</small>':'')+'</div>'
+   +'</div>'+(busyPoll?'<p class="note warn" style="margin:0">มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อน ถึงจะเปลี่ยนวิธีให้คะแนนได้</p>':'')+'</div>'
    +'<label class="fld" for="scoreRange" style="margin-top:12px">จำนวนสมาชิกในทริป<input class="num" id="scoreRange" type="number" min="1" max="20" value="'+S.score_range+'"></label>'
    +(tot<S.score_range?'<p class="note warn" role="alert">บทบาทมี '+tot+' ช่อง แต่สมาชิก '+S.score_range+' คน เปิดบทบาทหรือเพิ่มจำนวนช่องอีก '+(S.score_range-tot)+' ช่อง</p>'
      :tot>S.score_range?'<p class="note warn" role="alert">บทบาทมี '+tot+' ช่อง มากกว่าสมาชิก '+S.score_range+' คน บางบทจะไม่มีใครได้ ปิดบทบาทหรือลดจำนวนช่องลง '+(tot-S.score_range)+' ช่อง</p>':'')
@@ -949,8 +956,8 @@ function expHtml(){
     +'<div style="margin-top:4px">เท่ากับ <b id="tlFxOut">฿0</b> <span id="tlFxNote" style="color:var(--muted)"></span></div></div>'
     +'<div><p style="font-weight:600;font-size:14px;margin-bottom:6px">หมวด</p><div class="tl-chips" role="radiogroup" aria-label="หมวด">'
     +d.categories.map(function(c){return '<label class="tl-opt"><input type="radio" name="tlcat" value="'+esc(c)+'"'+(c===TL.cat?' checked':'')+'><span>'+esc(c)+'</span></label>'}).join('')+'</div></div>'
-    +'<label class="f" for="tlDate">วันที่<input class="in" id="tlDate" type="date" value="'+tlToday()+'"></label>'
-    +'<div class="row" style="margin:0"><button class="btn primary" type="submit" id="tlSave" style="flex:1">เพิ่มรายการ</button><button class="btn ghost" type="button" id="tlCancel" hidden>ยกเลิก</button></div>'
+    +'<div class="tl-half"><label class="f" for="tlDate">วันที่<input class="in" id="tlDate" type="date" value="'+tlToday()+'"></label>'
+    +'<div class="tl-btns"><button class="btn primary" type="submit" id="tlSave">เพิ่มรายการ</button><button class="btn ghost" type="button" id="tlCancel" hidden>ยกเลิก</button></div></div>'
     +'<p class="note" id="tlErr" role="alert" style="margin:0"></p></form></section>'
     +'<section class="card"><h2>รายการทั้งหมด</h2><div id="tlExpList"></div></section>';
 }
@@ -1239,7 +1246,7 @@ function formHtml(){
     var left=amt-sum;
     split+='<p class="note'+(left?' warn':'')+'" id="custLeft">'+(left>0?'เหลืออีก '+baht(left)+' บาท':left<0?'เกินมา '+baht(-left)+' บาท':'ครบพอดี')+'</p>';
   }
-  return '<section class="card"><h2>'+(f.id?'แก้รายการ':'เพิ่มรายการที่จ่าย')+'</h2>'
+  return '<section class="card" data-fold="bform" data-sum="'+(B.locked?'มีคนกดได้รับเงินแล้ว แก้บิลไม่ได้':'จดว่าใครจ่าย หารกับใคร')+'"><h2>'+(f.id?'แก้รายการ':'เพิ่มรายการที่จ่าย')+'</h2>'
     +'<label class="fld" style="display:grid;gap:6px">รายการ<input class="in" data-f="title" maxlength="60" placeholder="เช่น ค่าที่พัก" value="'+esc(f.title)+'"></label>'
     +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">ยอดรวม (บาท)<input class="in" data-f="amount" inputmode="decimal" placeholder="0" value="'+esc(f.amount)+'"></label>'
     +'<div class="fld" style="display:grid;gap:6px;margin-top:8px">ใครจ่ายก่อน<div class="plist" role="radiogroup">'
@@ -1289,7 +1296,9 @@ function renderBill(){
   if(!S.me&&!isAdmin()){v.innerHTML='<section class="card"><h2>คิดเงิน</h2><p class="note">เข้าทริปที่แท็บโหวตก่อน แล้วค่อยมาบันทึกค่าใช้จ่าย</p><div class="row"><button class="btn primary" data-tab="play">ไปแท็บโหวต</button></div></section>';return}
   if(!L.bill){v.innerHTML='<section class="card"><p class="note">กำลังโหลด…</p></section>';loadBill();return}
   if(!L.bf)L.bf=newForm();
-  v.innerHTML='<div class="grid2"><div>'+formHtml()+'</div><div>'+summaryHtml()+expListHtml()+'</div></div>';
+  /* add form first (folded until tapped, open while editing), totals always open, then the list */
+  var F=L.fold||(L.fold={});if(L.bf.id)F.bform=true;
+  v.innerHTML=formHtml()+summaryHtml()+expListHtml();foldCards(v);
 }
 function saveExp(){
   var f=L.bf,amt=toSat(f.amount),shares={};
@@ -1327,6 +1336,7 @@ $('#v-bill').addEventListener('change',function(e){
 $('#v-bill').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b||!L.bill)return;
   var f=L.bf;
+  if(b.dataset.foldk){var F=L.fold||(L.fold={});F[b.dataset.foldk]=!(b.getAttribute('aria-expanded')==='true');renderBill();var n=$('[data-foldk="'+b.dataset.foldk+'"]');if(n)n.focus();return}
   if(b.dataset.mode){f.mode=b.dataset.mode;renderBill();return}
   if(b.id==='bSaveExp'){saveExp();return}
   if(b.id==='bCancelExp'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill();return}
