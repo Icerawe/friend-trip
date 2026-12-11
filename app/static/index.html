@@ -807,7 +807,7 @@ function summaryHtml(){
   if(!B.transfers.length)return h+'<p class="note">ไม่มีใครต้องโอน</p></section>';
   var done=B.transfers.filter(function(t){return t.paid}).length;
   h+='<h2 style="margin-top:16px">ใครโอนให้ใคร</h2>'+B.transfers.map(function(t){
-    var can=B.admin||B.me===t.to;
+    var can=B.me===t.to;  /* only the receiver confirms, admins included */
     var st=t.paid?'ได้รับแล้ว ✓':B.me===t.from?'รอ '+esc(pName(t.to))+' ยืนยัน':'ยังไม่ได้รับ';
     return '<div class="xfer'+(t.paid?' done':'')+'"><span><b>'+esc(pName(t.from))+'</b> → <b>'+esc(pName(t.to))+'</b></span><b>'+baht(t.amount)+' บาท</b>'
       +(can?'<button class="btn'+(t.paid?' ghost':' primary')+'" data-paid=\''+esc(JSON.stringify({from_id:t.from,to_id:t.to,amount:t.amount,on:!t.paid}))+'\'>'+(t.paid?'ได้รับแล้ว ✓':'ได้รับแล้ว')+'</button>':'<span class="chip'+(t.paid?' ok':'')+'">'+st+'</span>')+'</div>';

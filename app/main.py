@@ -744,7 +744,7 @@ def photo(oid: int, r: TripReq = Depends()):
 
 # ---------- trip: คิดเงิน (bill) ----------
 # One bill per trip. Amounts are satang (int). Flow: add expenses -> everyone presses "ยืนยัน"
-# -> suggested transfers appear -> the receiver (or admin) presses "ได้รับแล้ว". See docs/spec/bill.md.
+# -> suggested transfers appear -> only the receiver presses "ได้รับแล้ว". See docs/spec/bill.md.
 
 MAX_AMOUNT = 10_000_000_00  # 10M baht
 
@@ -1037,11 +1037,11 @@ class PayIn(BaseModel):
 
 @t.post("/bill/paid")
 def mark_paid(body: PayIn, r: TripReq = Depends()):
-    """The receiver (or admin) marks one suggested transfer as received / not received."""
+    """Only the receiver marks a suggested transfer as received / not received (admins too: they play in the trip)."""
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         bill_actor(ctx)
-        if not ctx.admin and ctx.me["id"] != body.to_id:
+        if not ctx.me or ctx.me["id"] != body.to_id:
             raise err(403, "กดได้เฉพาะคนรับเงิน")
         if body.on:
             cur.execute("SELECT count(*) AS n FROM players WHERE trip_id = %s AND id IN (%s, %s)",

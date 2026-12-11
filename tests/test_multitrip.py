@@ -251,7 +251,10 @@ def test_bill_flow_and_isolation(world):
     # only the receiver marks it paid; a payment between B's players can't be written into A
     pay = {"from_id": tr["from"], "to_id": tr["to"], "amount": tr["amount"], "on": True}
     assert world["bob"].post(f"/api/t/{a}/bill/paid", json=pay).status_code == 403
-    cross = {"from_id": pb["Dan"], "to_id": pb["Cat"], "amount": 1, "on": True}
+    # an admin can't press it for someone else either (Ann owns trip A; here Bob would be the receiver)
+    for_bob = {"from_id": pa["Ann"], "to_id": pa["Bob"], "amount": 1, "on": True}
+    assert world["ann"].post(f"/api/t/{a}/bill/paid", json=for_bob).status_code == 403
+    cross = {"from_id": pb["Dan"], "to_id": pa["Ann"], "amount": 1, "on": True}  # Ann receives, Dan is in B
     assert world["ann"].post(f"/api/t/{a}/bill/paid", json=cross).status_code == 400
     ok(world["ann"].post(f"/api/t/{a}/bill/paid", json=pay))
     assert ok(world["ann"].get(f"/api/t/{a}/bill"))["transfers"][0]["paid"]
