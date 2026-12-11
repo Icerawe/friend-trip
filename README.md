@@ -36,7 +36,7 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 |---|---|
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | ค่าเชื่อมต่อ Postgres (Supabase pooler แบบ session mode ใช้ port 5432) |
 | `DB_SSLMODE` | ค่าเริ่มต้น `require` |
-| `DB_SCHEMA` | schema ที่เก็บตาราง: prod `friendtrip_prod` / uat `friendtrip_uat` (ห้ามชี้ไปที่ `friendtrip` เดิม แอปจะไม่ start) |
+| `DB_SCHEMA` | schema ที่เก็บตาราง: prod `friendtrip_prod` / uat `friendtrip_uat` (ต้องตั้งเสมอ) |
 | `DB_POOL_MAX` | จำนวน connection สูงสุด ค่าเริ่มต้น 5 |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_ENDPOINT_URL`, `S3_REGION` | ที่เก็บรูปใบเสร็จ (Supabase Storage แบบ S3) ใช้ key ชุดเดียวกับ badminton-rank |
 | `S3_BUCKET` | bucket แบบ private: prod `friend-trip-prod` / uat `friend-trip-uat` ถ้าไม่ตั้ง ช่องแนบรูปใบเสร็จจะถูกซ่อน |
@@ -47,8 +47,10 @@ uv run python -m app   # http://127.0.0.1:8000, auto-reload, อ่าน .env �
 
 ## ฐานข้อมูล
 
-DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางทั้งหมดจึงอยู่ใน schema `friendtrip` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO friendtrip` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
+DB ตัวนี้ใช้ร่วมกับโปรเจกต์อื่น ตารางจึงอยู่ใน schema ของแต่ละ env: prod `friendtrip_prod` / uat `friendtrip_uat` (ไม่มี prefix ชื่อตาราง เพราะ schema แยกให้แล้ว) — แอปรัน `SET search_path TO <DB_SCHEMA>` ทุก connection ใหม่ ตามมาตรฐานเดียวกับทุก webapp project (`~/.claude/skills/webapp-db`)
 
+> 2026-12-11: ขึ้น prod แบบหลายทริปแล้ว ลบ schema `friendtrip` (ห้องเดียวเดิม) ทิ้ง ไม่ได้ย้ายข้อมูล
+>
 > 2026-12-10: เปลี่ยนชื่อโปรเจกต์ trip-vote → friend-trip และย้ายข้อมูลจาก schema `tripvote` มา `friendtrip` (copy + verify ครบ 7 ตาราง) — schema `tripvote` เก็บไว้เป็น backup จนกว่า Render ตัวใหม่จะใช้งานได้
 >
 > ตาราง `tripvote.tv_*` เดิม (backup ก่อนเปลี่ยนชื่อ) ถูกลบแล้ว (2026-12-09) — ข้อมูลจริงอยู่ในตารางใหม่ (`polls`, `options`, `votes`, ...)

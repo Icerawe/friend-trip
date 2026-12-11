@@ -94,7 +94,7 @@ def conninfo() -> str:
     )
 
 
-SCHEMA = os.environ.get("DB_SCHEMA", "friendtrip")
+SCHEMA = os.environ["DB_SCHEMA"]  # friendtrip_prod / friendtrip_uat
 
 
 def _configure(conn: psycopg.Connection) -> None:

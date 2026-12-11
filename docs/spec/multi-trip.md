@@ -82,26 +82,24 @@
 | URL | (service prod เดิม) | https://friend-trip-uat.onrender.com |
 | branch | `main` | `uat` |
 | Render | project friend-trip / PROD | project friend-trip / UAT |
-| `DB_SCHEMA` | `friendtrip` → **`friendtrip_prod`** ตอนสลับ | `friendtrip_uat` |
-| `S3_BUCKET` | `friend-trip` → **`friend-trip-prod`** ตอนสลับ | `friend-trip-uat` |
+| `DB_SCHEMA` | `friendtrip_prod` | `friendtrip_uat` |
+| `S3_BUCKET` | `friend-trip-prod` | `friend-trip-uat` |
 | `LINE_CHANNEL_ID` | `2013110441` | `2013113195` |
 | `LIFF_ID` | `2013110441-rrGcd53h` | `2013113195-j8k13awc` |
 | ลิงก์ชวนเพื่อน | `https://liff.line.me/2013110441-rrGcd53h/t/{รหัส}` | `https://liff.line.me/2013113195-j8k13awc/t/{รหัส}` |
-| สถานะ LINE channel | Publish ตอนสลับ | Developing ตลอด (เข้าได้เฉพาะ Tester ใน Roles) |
+| สถานะ LINE channel | Published | Developing ตลอด (เข้าได้เฉพาะ Tester ใน Roles) |
 | `DEV_LOGIN` | **ห้ามตั้ง** | **ห้ามตั้ง** (ใช้ในเครื่องเท่านั้น) |
 | DB_HOST / USER / PASSWORD, S3 key / endpoint | ชุดเดียวกัน (Supabase project เดียว) | ชุดเดียวกัน |
 
 - LINE channel อยู่คนละ provider: prod อยู่ใน **Friend-Trip** ส่วน uat อยู่ใน **Friend-Trip-UAT** userId ผูกกับ provider คนเดียวกันจึงได้ userId คนละค่าในแต่ละที่ ซึ่งไม่เป็นปัญหาเพราะฐานข้อมูลแยกกัน แต่ถ้าจะมี bot (Messaging API) ของ prod ในอนาคต ต้องสร้างใน provider **Friend-Trip**
-- แอปจะไม่ยอม start บน schema แบบห้องเดียวเดิม (`friendtrip`)
 - ห้ามใช้ bucket ร่วมกัน เพราะการลบบิลหรือทริปจะลบไฟล์ใน bucket ด้วย
 - LIFF app ตั้ง Size: Full, Scopes: `openid` `profile`, Add friend option: Off และเปิด shareTargetPicker
 
 ## สลับขึ้น prod
 
-prod เริ่มใหม่ทั้งหมด **ไม่ย้ายข้อมูลจากห้องเดิม** ทุกคนสร้างทริปใหม่ด้วย LINE ข้อมูลเดิมใน schema `friendtrip` และ bucket `friend-trip` เก็บไว้ตามเดิม ไม่ลบ แอปจะไม่ยอม start ถ้า `DB_SCHEMA` ชี้ไปที่ schema เดิม
+สลับแล้วเมื่อ 2026-12-11 prod เริ่มใหม่ทั้งหมด **ไม่ย้ายข้อมูลจากห้องเดิม** ทุกคนสร้างทริปใหม่ด้วย LINE schema เดิม `friendtrip` ถูกลบแล้ว (ไม่ได้ backup) จึงย้อนกลับไปเวอร์ชันห้องเดียวไม่ได้อีก
 
 1. ทดสอบบน uat ให้ผ่าน (login, สร้างทริป, ชวนเพื่อน, โหวต, บิล + ใบเสร็จ)
-2. Render prod: ตั้ง `DB_SCHEMA=friendtrip_prod`, `S3_BUCKET=friend-trip-prod`, `LINE_CHANNEL_ID=2013110441`, `LIFF_ID=2013110441-rrGcd53h` แล้ว merge `uat` เข้า `main` (Endpoint URL ของ LIFF prod ต้องชี้ไปที่ URL ของ prod)
+2. Render prod: ตั้ง `DB_SCHEMA=friendtrip_prod`, `S3_BUCKET=friend-trip-prod`, `LINE_CHANNEL_ID=2013110441`, `LIFF_ID=2013110441-rrGcd53h` แล้ว merge `uat` เข้า `main` (Endpoint URL ของ LIFF prod ต้องชี้ไปที่ URL ของ prod) แอปสร้าง schema ว่างให้เองตอน start ครั้งแรก
 3. LINE Developers: กด **Publish** channel ของ prod (ย้อนกลับไม่ได้)
 4. สร้างทริปแรก แล้วส่งลิงก์ชวนเข้ากลุ่ม
-5. Rollback: ตั้ง `DB_SCHEMA=friendtrip`, `S3_BUCKET=friend-trip` แล้ว deploy commit ของ `main` ก่อน merge ข้อมูลเดิมยังอยู่ครบ ส่วนที่สร้างบน prod ใหม่จะไม่ตามกลับมา
