@@ -311,3 +311,61 @@ def test_delete_trip_owner_only(server, made):
     assert own.request("DELETE", f"/api/t/{code}", json={"confirm": "wrong"}).status_code == 400
     ok(own.request("DELETE", f"/api/t/{code}", json={"confirm": code}))
     assert own.get(f"/api/t/{code}").status_code == 404
+
+
+# ---------- avoid roles (docs/spec/avoid-roles.md) ----------
+
+def test_avoid_roles(server, made):
+    own = user(server, "avo")
+    code = new_trip(made, own, "avoid", player="O")  # p5 preset: guide, loan, rider, photo, foodie, 1 slot each
+    held = state(own, code)["me"]["role_id"]
+    free = [r for r in ("guide", "loan", "rider", "photo", "foodie") if r != held]
+    p = user(server, "avp")
+    # bad input: 3 roles, duplicates, a role that is off
+    assert p.post(f"/api/t/{code}/join", json={"name": "P", "gender": "m", "avoid": free[:3]}).status_code == 422
+    assert p.post(f"/api/t/{code}/join", json={"name": "P", "gender": "m", "avoid": [free[0], free[0]]}).status_code == 422
+    assert p.post(f"/api/t/{code}/join", json={"name": "P", "gender": "m", "avoid": ["doctor"]}).status_code == 422
+    ok(p.post(f"/api/t/{code}/join", json={"name": "P", "gender": "m", "avoid": free[:2]}))
+    assert state(p, code)["me"]["role_id"] not in free[:2]
+    ok(user(server, "avr").post(f"/api/t/{code}/join", json={"name": "R", "gender": "m"}))
+    # two free slots left (the owner sees which); ruling out both is refused and adds nobody
+    held = state(own, code)["admin"]["held"]
+    left = [r for r in ("guide", "loan", "rider", "photo", "foodie") if r not in held]
+    assert len(left) == 2
+    q = user(server, "avq")
+    assert q.post(f"/api/t/{code}/join", json={"name": "Q", "gender": "f", "avoid": left}).status_code == 409
+    assert state(q, code)["me"] is None
+    ok(q.post(f"/api/t/{code}/join", json={"name": "Q", "gender": "f", "avoid": left[:1]}))
+    assert state(q, code)["me"]["role_id"] == left[1]
+
+
+# ---------- my tools (docs/spec/trip-tools.md) ----------
+
+def test_my_tools_private_per_user_and_trip(world):
+    a, ann, bob = world["a"], world["ann"], world["bob"]
+    m = ok(ann.get(f"/api/t/{a}/mine"))
+    assert m["expenses"] == [] and len(m["checklist"]) > 20 and m["currency"] in ("THB", *m["currencies"])
+    x = ok(ann.post(f"/api/t/{a}/mine/expenses",
+                    json={"title": "ราเมน", "amount": "1280", "currency": "JPY", "rate": "0.23", "category": "กิน"}))
+    assert x["thb"] == 29440
+    t = ok(ann.post(f"/api/t/{a}/mine/expenses",
+                    json={"title": "กาแฟ", "amount": "95.5", "currency": "THB", "rate": "9", "category": "กิน"}))
+    assert t["thb"] == 9550  # baht ignores the rate
+    assert ok(ann.get(f"/api/t/{a}/mine"))["currency"] == "THB"  # last saved
+    # bob sees none of ann's rows and can't touch them; cat isn't in trip A
+    assert ok(bob.get(f"/api/t/{a}/mine"))["expenses"] == []
+    assert bob.delete(f"/api/t/{a}/mine/expenses/{x['id']}").status_code == 404
+    assert world["cat"].get(f"/api/t/{a}/mine").status_code == 403
+    item = ok(ann.post(f"/api/t/{a}/mine/checklist", json={"category": "ยา", "label": "ยาดม"}))
+    ok(ann.patch(f"/api/t/{a}/mine/checklist/{item['id']}", json={"done": True}))
+    starter = ok(ann.get(f"/api/t/{a}/mine"))["checklist"][0]
+    assert ann.delete(f"/api/t/{a}/mine/checklist/{starter['id']}").status_code == 404  # starter items stay
+    assert bob.patch(f"/api/t/{a}/mine/checklist/{item['id']}", json={"done": False}).status_code == 404
+    ok(ann.post(f"/api/t/{a}/mine/checklist/clear"))
+    assert not any(i["done"] for i in ok(ann.get(f"/api/t/{a}/mine"))["checklist"])
+    ok(ann.delete(f"/api/t/{a}/mine/checklist/{item['id']}"))
+    ok(ann.delete(f"/api/t/{a}/mine/expenses/{x['id']}"))
+    ok(ann.delete(f"/api/t/{a}/mine/expenses/{t['id']}"))
+    for bad in ({"amount": "1.234"}, {"currency": "XYZ"}, {"category": "x"}, {"amount": "0"}):
+        body = {"title": "x", "amount": "1", "currency": "THB", "rate": "1", "category": "กิน", **bad}
+        assert ann.post(f"/api/t/{a}/mine/expenses", json=body).status_code == 422

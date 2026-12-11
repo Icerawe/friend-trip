@@ -20,17 +20,29 @@ import hashlib
 import json
 import os
 import secrets
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import sql
@@ -380,8 +392,12 @@ def trip_limits(cur, tid: int) -> dict:
     return limits(row and row["tier"])
 
 
-def add_player(cur, tid: int, user_id, name: str, gender: str) -> dict:
-    """Draw a free role slot. Caller holds the trip lock, so two people can't draw the same last slot."""
+MAX_AVOID = 2  # roles a joining player may rule out before the draw (docs/spec/avoid-roles.md)
+
+
+def add_player(cur, tid: int, user_id, name: str, gender: str, avoid: list[str] | None = None) -> dict:
+    """Draw a free role slot, never one of `avoid`. Caller holds the trip lock, so two people can't
+    draw the same last slot. `avoid` is used for this draw only and is never stored."""
     name = name.strip()
     if not name:
         raise err(422, "ใส่ชื่อเล่นก่อนนะ")
@@ -392,9 +408,19 @@ def add_player(cur, tid: int, user_id, name: str, gender: str) -> dict:
     cur.execute("SELECT count(*) AS n FROM players WHERE trip_id = %s", (tid,))
     if cur.fetchone()["n"] >= cap:
         raise err(409, f"ทริปนี้เต็มแล้ว ({cap} คน)")
+    avoid = avoid or []
+    if len(avoid) > MAX_AVOID or len(set(avoid)) != len(avoid):
+        raise err(422, f"เลือกบทที่ไม่อยากได้ได้ไม่เกิน {MAX_AVOID} บท")
+    if avoid:
+        cur.execute("SELECT id FROM roles WHERE trip_id = %s AND enabled AND id = ANY(%s)", (tid, avoid))
+        if len(cur.fetchall()) != len(avoid):
+            raise err(422, "บทนี้ไม่ได้เปิดใช้ในทริปนี้")
     slots = free_slots(cur, tid)
     if not slots:
         raise err(409, "ไม่มีบทบาทเหลือแล้ว ให้แอดมินเพิ่มช่องก่อน")
+    slots = [s for s in slots if s not in avoid]
+    if not slots:
+        raise err(409, "บทที่ยังว่างอยู่ตรงกับบทที่คุณไม่อยากได้ทั้งหมด ลองเอาออก 1 บท หรือให้แอดมินเพิ่มช่องบทบาท")
     cur.execute(
         "INSERT INTO players (trip_id, user_id, name, gender, role_id) VALUES (%s,%s,%s,%s,%s) RETURNING *",
         (tid, user_id, name, gender, secrets.choice(slots)),
@@ -680,6 +706,7 @@ def state(r: TripReq = Depends()):
 class JoinIn(BaseModel):
     name: str = Field(min_length=1, max_length=12)
     gender: str = Field(pattern="^[mf]$")
+    avoid: list[str] = Field(default_factory=list, max_length=MAX_AVOID)  # role ids not to draw
 
 
 @t.post("/join")
@@ -688,7 +715,7 @@ def join(body: JoinIn, r: TripReq = Depends()):
         ctx = open_trip(cur, r, lock=True)
         if ctx.me:
             raise err(409, "คุณอยู่ในทริปนี้แล้ว")
-        add_player(cur, ctx.tid, ctx.user["id"], body.name, body.gender)
+        add_player(cur, ctx.tid, ctx.user["id"], body.name, body.gender, body.avoid)
     return {"ok": True}
 
 
@@ -1435,6 +1462,207 @@ async def upload_photo(oid: int, request: Request, r: TripReq = Depends()):
             "UPDATE options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
             (data, mime, oid),
         )
+    return {"ok": True}
+
+
+# ---------- trip: เครื่องมือเที่ยว (my tools) ----------
+# Private to one user inside one trip: personal expenses and a packing list. docs/spec/trip-tools.md
+# Phrase cards are fixed text in the page. Nobody else (admins included) can read these rows.
+
+# 10 currencies Thai travellers use most, plus baht. Live rates come from /api/fx; the user may edit the rate,
+# and each expense keeps the rate it was saved with, so old totals never move.
+CURRENCIES = ["THB", "JPY", "KRW", "CNY", "TWD", "HKD", "VND", "SGD", "MYR", "EUR", "USD"]
+MY_CATEGORIES = ["กิน", "เดินทาง", "ช้อปปิ้ง", "ที่พัก", "อื่นๆ"]
+CHECKLIST_SEED = {
+    "เอกสาร": ["พาสปอร์ต", "ตั๋วเครื่องบิน/ที่พัก (เซฟไว้ในมือถือ)", "ประกันเดินทาง", "บัตรเครดิต/เงินสด", "สำเนาพาสปอร์ต"],
+    "เสื้อผ้า": ["เสื้อ", "กางเกง/กระโปรง", "ชุดชั้นใน", "ถุงเท้า", "รองเท้า", "ชุดนอน", "เสื้อกันหนาว/กันฝน"],
+    "ของใช้": ["แปรงสีฟัน ยาสีฟัน", "สบู่ แชมพู", "ครีมกันแดด", "ผ้าขนหนูผืนเล็ก", "ร่ม", "แว่นกันแดด"],
+    "อุปกรณ์อิเล็กทรอนิกส์": ["มือถือ + สายชาร์จ", "พาวเวอร์แบงก์", "หัวปลั๊กแปลง", "หูฟัง", "ซิม/eSIM"],
+    "ยา": ["ยาประจำตัว", "ยาแก้ปวด ลดไข้", "ยาแก้ท้องเสีย", "พลาสเตอร์", "ยาแก้แพ้", "ยาแก้เมารถ"],
+}
+FX_URL = "https://open.er-api.com/v6/latest/THB"  # free, no key, daily rates; covers all of CURRENCIES
+FX_TTL = 6 * 3600
+_fx: dict = {"at": 0.0, "rates": None, "updated": None}
+_fx_lock = threading.Lock()
+
+
+def fx_rates() -> dict:
+    """Baht per 1 unit of each currency, cached FX_TTL. A failed fetch keeps serving the last good rates."""
+    with _fx_lock:
+        if _fx["rates"] and time.time() - _fx["at"] < FX_TTL:
+            return _fx
+        try:
+            with urllib.request.urlopen(FX_URL, timeout=8) as resp:
+                data = json.load(resp)
+            per_thb = data["rates"]
+            rates = {c: round(1 / float(per_thb[c]), 8) for c in CURRENCIES if c != "THB"}
+            rates["THB"] = 1
+            _fx.update(at=time.time(), rates=rates, updated=data.get("time_last_update_utc"))
+        except (urllib.error.URLError, KeyError, ValueError, ZeroDivisionError, TimeoutError):
+            if not _fx["rates"]:
+                raise err(502, "ดึงอัตราแลกเปลี่ยนไม่ได้ตอนนี้ ใส่เรทเองได้")
+        return _fx
+
+
+@app.get("/api/fx")
+def fx(ft_session: str | None = Cookie(None)):
+    with pool.connection() as c, c.cursor() as cur:
+        need_user(cur, ft_session)
+    f = fx_rates()
+    return {"rates": f["rates"], "updated": f["updated"], "source": "open.er-api.com"}
+
+
+def need_member(ctx: Ctx) -> None:
+    """Players and admins of the trip."""
+    if not ctx.me and not ctx.admin:
+        raise err(403, "ยังไม่ได้เข้าทริปนี้")
+
+
+def my_expense_out(x: dict) -> dict:
+    return {"id": x["id"], "title": x["title"], "amount": str(x["amount"]), "currency": x["currency"],
+            "rate": str(x["rate"].normalize()), "thb": x["thb"], "category": x["category"],
+            "spent_on": x["spent_on"].isoformat()}
+
+
+def my_checklist(cur, tid: int, uid) -> list[dict]:
+    cur.execute("SELECT id, category, label, done, custom FROM my_checklist WHERE trip_id = %s AND user_id = %s "
+                "ORDER BY sort, id", (tid, uid))
+    return cur.fetchall()
+
+
+@t.get("/mine")
+def mine(r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        uid = ctx.user["id"]
+        cur.execute("SELECT * FROM my_expenses WHERE trip_id = %s AND user_id = %s ORDER BY spent_on DESC, id DESC",
+                    (ctx.tid, uid))
+        expenses = [my_expense_out(x) for x in cur.fetchall()]
+        # default currency: whatever this user saved last, in any trip
+        cur.execute("SELECT currency FROM my_expenses WHERE user_id = %s ORDER BY created_at DESC LIMIT 1", (uid,))
+        last = cur.fetchone()
+        items = my_checklist(cur, ctx.tid, uid)
+        if not items:  # first visit: copy the starter list in
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('mycheck:' || %s || ':' || %s))", (ctx.tid, str(uid)))
+            items = my_checklist(cur, ctx.tid, uid)
+            if not items:
+                rows = [(ctx.tid, uid, cat, label, i) for i, (cat, label) in
+                        enumerate((cat, label) for cat, labels in CHECKLIST_SEED.items() for label in labels)]
+                cur.executemany("INSERT INTO my_checklist (trip_id, user_id, category, label, sort) "
+                                "VALUES (%s, %s, %s, %s, %s)", rows)
+                items = my_checklist(cur, ctx.tid, uid)
+    return {
+        "expenses": expenses,
+        "currency": last["currency"].strip() if last else "THB",
+        "currencies": CURRENCIES,
+        "categories": MY_CATEGORIES,
+        "checklist": items,
+        "checklist_categories": list(CHECKLIST_SEED),
+    }
+
+
+class MyExpenseIn(BaseModel):
+    title: str = Field(min_length=1, max_length=40)
+    amount: Decimal = Field(gt=0, le=Decimal(100000000000), decimal_places=2)
+    currency: str
+    rate: Decimal = Field(gt=0, le=Decimal(1000000))  # baht per unit; ignored for THB
+    category: str
+    spent_on: date | None = None
+
+
+@t.post("/mine/expenses")
+def add_my_expense(body: MyExpenseIn, r: TripReq = Depends()):
+    if body.currency not in CURRENCIES:
+        raise err(422, "ไม่รองรับสกุลเงินนี้")
+    if body.category not in MY_CATEGORIES:
+        raise err(422, "ไม่มีหมวดนี้")
+    rate = Decimal(1) if body.currency == "THB" else body.rate
+    thb = int((body.amount * rate * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    if not 0 < thb <= MAX_AMOUNT:
+        raise err(422, "ยอดต่อรายการต้องไม่เกิน 10,000,000 บาท")
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute(
+            f"""INSERT INTO my_expenses (trip_id, user_id, title, amount, currency, rate, thb, category, spent_on)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, {TODAY})) RETURNING *""",
+            (ctx.tid, ctx.user["id"], body.title.strip(), body.amount, body.currency, rate, thb,
+             body.category, body.spent_on),
+        )
+        return my_expense_out(cur.fetchone())
+
+
+@t.delete("/mine/expenses/{eid}")
+def del_my_expense(eid: int, r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute("DELETE FROM my_expenses WHERE id = %s AND trip_id = %s AND user_id = %s",
+                    (eid, ctx.tid, ctx.user["id"]))
+        if not cur.rowcount:
+            raise err(404, "ไม่มีรายการนี้")
+    return {"ok": True}
+
+
+class MyCheckIn(BaseModel):
+    category: str
+    label: str = Field(min_length=1, max_length=40)
+
+
+class MyCheckPatch(BaseModel):
+    done: bool
+
+
+@t.post("/mine/checklist")
+def add_my_check(body: MyCheckIn, r: TripReq = Depends()):
+    if body.category not in CHECKLIST_SEED:
+        raise err(422, "ไม่มีหมวดนี้")
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute(
+            """INSERT INTO my_checklist (trip_id, user_id, category, label, custom, sort)
+               SELECT %(t)s, %(u)s, %(c)s, %(l)s, true, COALESCE(max(sort), 0) + 1
+               FROM my_checklist WHERE trip_id = %(t)s AND user_id = %(u)s
+               RETURNING id, category, label, done, custom""",
+            {"t": ctx.tid, "u": ctx.user["id"], "c": body.category, "l": body.label.strip()},
+        )
+        return cur.fetchone()
+
+
+@t.patch("/mine/checklist/{iid}")
+def tick_my_check(iid: int, body: MyCheckPatch, r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute("UPDATE my_checklist SET done = %s WHERE id = %s AND trip_id = %s AND user_id = %s",
+                    (body.done, iid, ctx.tid, ctx.user["id"]))
+        if not cur.rowcount:
+            raise err(404, "ไม่มีรายการนี้")
+    return {"ok": True}
+
+
+@t.delete("/mine/checklist/{iid}")
+def del_my_check(iid: int, r: TripReq = Depends()):
+    """Only items the user added; the starter items stay (untick them instead)."""
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute("DELETE FROM my_checklist WHERE id = %s AND trip_id = %s AND user_id = %s AND custom",
+                    (iid, ctx.tid, ctx.user["id"]))
+        if not cur.rowcount:
+            raise err(404, "ลบได้เฉพาะรายการที่เพิ่มเอง")
+    return {"ok": True}
+
+
+@t.post("/mine/checklist/clear")
+def clear_my_checks(r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute("UPDATE my_checklist SET done = false WHERE trip_id = %s AND user_id = %s",
+                    (ctx.tid, ctx.user["id"]))
     return {"ok": True}
 
 

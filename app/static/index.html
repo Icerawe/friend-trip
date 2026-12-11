@@ -187,6 +187,123 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .irow small{display:block;font-weight:400;color:var(--muted);font-size:12px}
 .msg{border:3px solid var(--ink);border-radius:18px;padding:12px 14px;background:var(--soft);font-weight:600;margin-top:16px}
 .msg.bad{background:#FFD9D3}
+/* ---- join: roles I don't want (docs/spec/avoid-roles.md) ---- */
+.av{margin-top:16px;border-top:2px dashed var(--soft);padding-top:14px}
+.av-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.av-h h3{font-size:18px;white-space:nowrap;min-width:0}
+.av-n{font:700 14px var(--display);border:2px solid var(--ink);border-radius:999px;padding:1px 12px;background:var(--soft);white-space:nowrap;flex-shrink:0}
+.av-n.full{background:var(--pink)}
+.av-sub{font-size:13px;color:var(--muted);margin:4px 0 10px}
+.av-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.av-i{border:3px solid var(--ink);border-radius:16px;background:var(--paper);transition:opacity .15s}
+.av-i.sel{background:var(--pink);box-shadow:0 3px 0 var(--ink)}
+.av-i.dim{opacity:.4}
+.av-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:stretch}
+.av-b{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px minmax(0,1fr) 24px;align-items:center;gap:10px;padding:6px 6px 6px 10px;min-height:56px;border-radius:13px}
+.av-b[aria-disabled="true"]{cursor:not-allowed}
+.av-b img{width:40px;height:54px;object-fit:contain}
+.av-b .t{display:grid;min-width:0}
+.av-b .t b{font:700 15px var(--display);line-height:1.25}
+.av-b .t small{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-i.sel .t small{color:var(--ink)}
+.av-b .box{width:24px;height:24px;border:3px solid var(--ink);border-radius:8px;background:var(--card);display:grid;place-items:center;font:700 14px/1 var(--display)}
+.av-i.sel .box{background:var(--ink);color:var(--pink)}
+.av-info{all:unset;box-sizing:border-box;cursor:pointer;display:grid;place-items:center;border-left:2px dashed var(--ink);border-radius:0 13px 13px 0}
+.av-info span{width:26px;height:26px;border:2px solid var(--ink);border-radius:50%;display:grid;place-items:center;font:700 14px var(--display);background:var(--card)}
+.av-info[aria-expanded="true"] span{background:var(--sun)}
+.av-duty{border-top:2px dashed var(--ink);padding:8px 12px 10px 60px;font-size:14px}
+.av-b:focus-visible,.av-info:focus-visible,.tl-tile:focus-visible,.tl-ph:focus-visible,.tl-x:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+/* ---- home: เครื่องมือเที่ยว (docs/spec/trip-tools.md) ---- */
+.tl-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.tl-h h2{margin:0}
+.tl-sub{font-size:13px;color:var(--muted);margin:2px 0 12px}
+.tl-tiles{display:grid;gap:12px}
+.tl-tile{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:48px minmax(0,1fr) 20px;align-items:center;gap:12px;padding:10px 12px;min-height:68px;border:3px solid var(--ink);border-radius:18px;background:var(--paper);box-shadow:0 4px 0 var(--ink)}
+.tl-tile:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.tl-tile .ic{width:48px;height:48px;border:3px solid var(--ink);border-radius:14px;display:grid;place-items:center;background:var(--sun)}
+.tl-tile .ic.m{background:var(--mint)}
+.tl-tile .ic.p{background:var(--pink)}
+.tl-tile b{font:700 17px var(--display);display:block;line-height:1.25}
+.tl-tile small{font-size:13px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-tile .go{font:700 20px var(--display)}
+.tl-top{display:flex;align-items:center;gap:10px;margin-top:12px}
+.tl-top .btn{padding:4px 12px;font-size:14px;box-shadow:0 3px 0 var(--ink)}
+.tl-top h2{font-size:22px}
+.tl-seg{display:flex;gap:8px;margin:0 0 12px}
+.tl-seg button{flex:1;font:700 14px var(--display);padding:6px 8px;border:3px solid var(--ink);border-radius:14px;background:var(--paper);color:var(--ink);cursor:pointer;min-height:40px}
+.tl-seg button[aria-pressed="true"]{background:var(--sun);box-shadow:0 3px 0 var(--ink)}
+.tl-chips{display:flex;flex-wrap:wrap;gap:8px}
+.tl-opt{position:relative;display:inline-flex}
+.tl-opt input{position:absolute;opacity:0;pointer-events:none}
+.tl-opt span{display:inline-flex;align-items:center;min-height:36px;border:2px solid var(--ink);border-radius:999px;padding:2px 14px;font-weight:600;font-size:14px;background:var(--paper);cursor:pointer}
+.tl-opt input:checked+span{background:var(--sun);box-shadow:0 2px 0 var(--ink)}
+.tl-opt input:focus-visible+span{outline:3px solid var(--pink);outline-offset:2px}
+.tl-empty{text-align:center;padding:16px 8px;color:var(--muted);font-size:14px}
+.tl-big{font:700 34px var(--display);font-variant-numeric:tabular-nums;line-height:1.1}
+.tl-bar{height:12px;border:2px solid var(--ink);border-radius:999px;background:var(--paper);overflow:hidden;margin-top:4px}
+.tl-bar i{display:block;height:100%;background:var(--sun)}
+.tl-srow{padding:8px 0;border-top:2px dashed var(--soft)}
+.tl-srow:first-child{border-top:0}
+.tl-srow .l{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.tl-srow .l span:last-child{font-variant-numeric:tabular-nums}
+.tl-srow small{color:var(--muted);font-size:12px}
+.tl-frm{display:grid;gap:12px}
+.tl-frm label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
+.tl-two{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:10px}
+.tl-fx{background:var(--soft);border:2px dashed var(--ink);border-radius:12px;padding:8px 10px;font-size:14px}
+.tl-fx .r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tl-fx .in{width:110px;padding:2px 8px}
+.tl-ex{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;gap:4px 10px;align-items:center;padding:10px 0;border-top:2px dashed var(--soft)}
+.tl-ex .t{font-weight:700;overflow-wrap:anywhere}
+.tl-ex .m{font-size:12px;color:var(--muted);grid-column:1}
+.tl-ex .a{font:700 16px var(--display);font-variant-numeric:tabular-nums;text-align:right}
+.tl-ex .a small{display:block;font:400 12px var(--body);color:var(--muted)}
+.tl-x{all:unset;box-sizing:border-box;cursor:pointer;width:40px;height:40px;display:grid;place-items:center;border:2px solid var(--ink);border-radius:12px;font:700 16px var(--display);background:var(--card)}
+.tl-x:hover{background:#FFD9D3}
+.tl-day{font:700 13px var(--display);color:var(--muted);margin:12px 0 0}
+.tl-langs{display:flex;gap:8px;flex-wrap:wrap}
+.tl-langs button{font:700 15px var(--display);min-height:40px;padding:4px 14px;border:3px solid var(--ink);border-radius:14px;background:var(--paper);color:var(--ink);cursor:pointer}
+.tl-langs button[aria-pressed="true"]{background:var(--sun);box-shadow:0 3px 0 var(--ink)}
+.tl-cats{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tl-cats button{font:700 13px var(--display);min-height:36px;padding:2px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--card);color:var(--ink);cursor:pointer}
+.tl-cats button[aria-pressed="true"]{background:var(--ink);color:var(--card)}
+.tl-phl{display:grid;gap:10px;margin:12px 0 0;padding:0;list-style:none}
+.tl-ph{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:2px;width:100%;padding:10px 14px;min-height:64px;border:3px solid var(--ink);border-radius:16px;background:var(--paper);box-shadow:0 3px 0 var(--ink)}
+.tl-ph:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.tl-ph.sos{background:#FFD9D3}
+.tl-ph b{font:700 16px var(--display)}
+.tl-ph span{font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-ph .tag{font-size:11px;font-weight:700}
+#tlShow{border:0;padding:0;width:100%;max-width:none;height:100%;max-height:none;background:var(--card);color:var(--ink)}
+#tlShow.sos{background:#FFE3DE}
+#tlShow::backdrop{background:#000}
+.sh{display:grid;grid-template-rows:auto 1fr auto;height:100%;padding:12px 16px 16px;gap:8px;box-sizing:border-box}
+.sh-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sh-top .btn{padding:4px 14px;font-size:15px;box-shadow:0 3px 0 var(--ink)}
+.sh-lang{font:700 14px var(--display);color:var(--muted)}
+.sh-body{display:grid;place-content:center;text-align:center;gap:14px;padding:8px 0;overflow:auto}
+.sh-big{font-weight:700;line-height:1.3;font-size:clamp(34px,11vw,64px);overflow-wrap:anywhere;font-family:system-ui,-apple-system,"Hiragino Sans","Apple SD Gothic Neo","PingFang SC","Noto Sans JP","Noto Sans KR","Noto Sans SC",sans-serif}
+.sh-rom{font-size:clamp(18px,5vw,26px);color:var(--muted);font-family:system-ui,-apple-system,sans-serif}
+.sh-thr{font-size:clamp(17px,4.6vw,22px);font-weight:600}
+.sh-th{font-size:15px;border-top:2px dashed var(--ink);padding-top:12px;margin:0 auto;max-width:30em}
+.sh-th small{display:block;color:var(--muted);font-size:13px}
+.sh-nav{display:flex;gap:10px}
+.sh-nav .btn{flex:1}
+.tl-hint{font-size:13px;color:var(--muted);text-align:center}
+.tl-prog{display:flex;justify-content:space-between;align-items:baseline}
+.tl-prog b{font:700 34px var(--display);font-variant-numeric:tabular-nums}
+.tl-ckh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.tl-ckh h3{font-size:18px}
+.tl-cnt{font:700 14px var(--display);border:2px solid var(--ink);border-radius:999px;padding:1px 12px;background:var(--soft);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tl-cnt.done{background:var(--mint)}
+.tl-ck{display:grid;grid-template-columns:28px minmax(0,1fr) 40px;gap:10px;align-items:center;min-height:44px;border-top:2px dashed var(--soft)}
+.tl-ck label{display:contents;cursor:pointer}
+.tl-ck input{width:24px;height:24px;accent-color:var(--ink);margin:0;cursor:pointer}
+.tl-ck span{overflow-wrap:anywhere}
+.tl-ck.on span{text-decoration:line-through;color:var(--muted)}
+.tl-ck .tl-x{border-color:transparent;background:transparent;color:var(--muted)}
+.tl-add{display:flex;gap:8px;margin-top:8px}
+.tl-add .btn{padding:4px 14px;font-size:14px;box-shadow:0 3px 0 var(--ink);white-space:nowrap}
 </style>
 <section class="view" id="v-play" aria-labelledby="t-play"></section>
 
@@ -628,8 +745,9 @@ function renderPlay(){
       h+='<section class="card"><h2>เข้าทริป '+esc(S.trip.name)+'</h2><p class="note" style="margin:0 0 8px">ทำครั้งเดียว บทบาทที่ได้ใช้ต่อทุกเรื่อง</p>'
         +'<label class="fld" for="pName" style="display:grid;gap:6px">ชื่อเล่นในทริป<input class="in" id="pName" maxlength="12" autocomplete="off" placeholder="เช่น บอบอ" value="'+esc(L.joinName)+'"></label>'
         +'<p class="fld" style="margin-top:14px">เลือกเพศของตัวละคร</p>'
-        +'<div class="seg"><label><input type="radio" name="g" value="m" checked><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
-        +'<label><input type="radio" name="g" value="f"><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>'
+        +'<div class="seg"><label><input type="radio" name="g" value="m"'+(L.joinG!=='f'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
+        +'<label><input type="radio" name="g" value="f"'+(L.joinG==='f'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>'
+        +avoidHtml()
         +'<button class="btn primary" id="bJoin" style="width:100%;margin-top:14px">เข้าทริปและสุ่มบทบาท</button>'
         +'<p class="note" id="joinErr" role="alert"></p>'
         +'<p class="note">ตอนนี้มี '+S.players.length+'/'+S.max_players+' คน เหลือบทบาทว่าง '+S.free_slots+' ช่อง</p></section>';
@@ -650,13 +768,36 @@ function renderPlay(){
   v.innerHTML=h;
   afterResult();
 }
+/* roles a joining player may rule out before the draw (docs/spec/avoid-roles.md). Never stored. */
+var MAX_AVOID=2;
+function avoidRoles(){return S.roles.filter(function(r){return r.enabled&&r.count>0})}
+function avoidHtml(){
+  var A=L.avoid||(L.avoid=[]),g=L.joinG==='f'?'f':'m',full=A.length>=MAX_AVOID;
+  return '<div class="av"><div class="av-h"><h3>บทที่ไม่อยากได้</h3><span class="av-n'+(full?' full':'')+'" aria-live="polite">เลือกแล้ว '+A.length+'/'+MAX_AVOID+'</span></div>'
+    +'<p class="av-sub">ไม่บังคับ เลือกได้สูงสุด '+MAX_AVOID+' บท ระบบจะไม่สุ่มบทนี้ให้คุณ ไม่มีใครเห็นว่าคุณเลือกอะไร</p><ul class="av-list">'
+    +avoidRoles().map(function(r){
+      var on=A.indexOf(r.id)>=0,dim=full&&!on,op=L.avInfo===r.id,nm=g==='f'?r.name_f:r.name_m;
+      return '<li class="av-i'+(on?' sel':'')+(dim?' dim':'')+'"><div class="av-row">'
+        +'<button type="button" class="av-b" data-av="'+esc(r.id)+'" role="checkbox" aria-checked="'+on+'"'+(dim?' aria-disabled="true"':'')+'>'
+        +'<img loading="lazy" decoding="async" src="'+img(r.id,g)+'" alt=""><span class="t"><b>'+esc(nm)+'</b><small>'+esc(r.duty)+'</small></span><span class="box" aria-hidden="true">'+(on?'✕':'')+'</span></button>'
+        +'<button type="button" class="av-info" data-avi="'+esc(r.id)+'" aria-expanded="'+op+'" aria-label="ดูหน้าที่เต็มของ '+esc(nm)+'"><span>i</span></button></div>'
+        +(op?'<div class="av-duty">'+esc(r.duty)+'</div>':'')+'</li>';
+    }).join('')+'</ul></div>';
+}
 function doJoin(){
   var name=$('#pName').value.trim(),err=$('#joinErr');
-  var g=($('input[name="g"]:checked')||{}).value||'m';
+  var g=L.joinG==='f'?'f':'m';
   if(!name){err.textContent='ใส่ชื่อเล่นก่อนนะ';err.className='note warn';return}
   if(L.busy)return;L.busy=true;
-  api('POST',T+'/join',{name:name,gender:g}).then(function(){L.pending=null;L.confirming=false;$('#pName').blur();return poll(true)})
-    .catch(function(e){err.textContent=e.message;err.className='note warn'})
+  api('POST',T+'/join',{name:name,gender:g,avoid:L.avoid||[]}).then(function(){L.pending=null;L.confirming=false;L.avoid=[];$('#pName').blur();return poll(true)})
+    .catch(function(e){
+      if(e.status===422&&/ไม่ได้เปิดใช้/.test(e.message)){  /* an admin turned a role off while this form was open */
+        return poll(true).then(function(){
+          var ok=avoidRoles().map(function(r){return r.id});L.avoid=(L.avoid||[]).filter(function(id){return ok.indexOf(id)>=0});
+          renderPlay();var e2=$('#joinErr');if(e2){e2.textContent='แอดมินเพิ่งปิดบางบท เลือกใหม่อีกครั้ง';e2.className='note warn'}});
+      }
+      err.textContent=e.message;err.className='note warn';
+    })
     .then(function(){L.busy=false});
 }
 function playClick(e){
@@ -675,6 +816,12 @@ function playClick(e){
     return;
   }
   if(el.closest('#bJoin'))doJoin();
+  var avi=el.closest('[data-avi]');
+  if(avi){L.avInfo=L.avInfo===avi.dataset.avi?null:avi.dataset.avi;renderPlay();var n=$('[data-avi="'+avi.dataset.avi+'"]');if(n)n.focus();return}
+  var av=el.closest('[data-av]');
+  if(av){var A=L.avoid||(L.avoid=[]),id=av.dataset.av,k=A.indexOf(id);
+    if(k>=0)A.splice(k,1);else if(A.length<MAX_AVOID)A.push(id);else return;
+    renderPlay();var m=$('[data-av="'+id+'"]');if(m)m.focus();return}
 }
 $('#v-play').addEventListener('click',playClick);
 $('#v-play').addEventListener('keydown',function(e){
@@ -682,6 +829,7 @@ $('#v-play').addEventListener('keydown',function(e){
   if(e.key==='Enter'&&e.target.id==='pName')doJoin();
 });
 $('#v-play').addEventListener('input',function(e){if(e.target.id==='pName')L.joinName=e.target.value});
+$('#v-play').addEventListener('change',function(e){if(e.target.name==='g'){L.joinG=e.target.value;renderPlay()}});
 
 /* ---------- result ---------- */
 function board(P,list,done,seed){
