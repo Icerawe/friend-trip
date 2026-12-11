@@ -602,7 +602,7 @@ function pollPlayHtml(me){
   if(!P||P.status!=='open'){
     /* nothing to vote on: the latest result takes the top slot */
     var last=S.history[0];
-    if(!last)return '<div class="msg">ยังไม่มีเรื่องให้โหวต รอแอดมินเปิดเรื่องใหม่ หน้านี้อัปเดตเอง</div>';
+    if(!last)return '<div class="msg">ยังไม่มีเรื่องให้โหวต</div>';
     return '<section class="card"><p class="note" style="margin:0">ผลโหวตล่าสุด · รอแอดมินเปิดเรื่องใหม่</p><h2>'+esc(last.title)+'</h2>'+resultHtml(last)+'</section>';
   }
   if(P.my_vote==null){
