@@ -206,3 +206,37 @@ DO $$ BEGIN
     ALTER TABLE bill_payments ALTER COLUMN amount TYPE bigint;
   END IF;
 END $$;
+
+-- ---------- เครื่องมือเที่ยว (trip tools) — private to one user inside one trip ----------
+-- docs/spec/trip-tools.md. Phrase cards are fixed text in the page, so they have no table.
+-- Keyed by (trip, user), not by player: leaving / re-joining the trip keeps them; deleting the trip drops them.
+
+CREATE TABLE IF NOT EXISTS my_expenses (
+  id         serial PRIMARY KEY,
+  trip_id    int  NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title      text NOT NULL,
+  amount     numeric(16, 2) NOT NULL CHECK (amount > 0),  -- in `currency`
+  currency   char(3) NOT NULL,
+  rate       numeric(20, 10) NOT NULL CHECK (rate > 0),   -- baht per 1 unit of `currency`, as saved (1 for THB)
+  thb        bigint NOT NULL CHECK (thb > 0),              -- satang = round(amount * rate * 100)
+  category   text NOT NULL,
+  spent_on   date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS my_expenses_owner ON my_expenses (trip_id, user_id);
+CREATE INDEX IF NOT EXISTS my_expenses_user_recent ON my_expenses (user_id, created_at DESC);
+
+-- Packing list. The starter items are copied in the first time the user opens it (custom = false, not deletable).
+CREATE TABLE IF NOT EXISTS my_checklist (
+  id         serial PRIMARY KEY,
+  trip_id    int  NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category   text NOT NULL,
+  label      text NOT NULL,
+  done       boolean NOT NULL DEFAULT false,
+  custom     boolean NOT NULL DEFAULT false,
+  sort       int  NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS my_checklist_owner ON my_checklist (trip_id, user_id, sort);

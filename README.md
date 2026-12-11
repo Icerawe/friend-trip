@@ -6,7 +6,8 @@
 
 - พฤติกรรมทั้งหมด: [docs/spec/workflow.md](docs/spec/workflow.md)
 - แท็บคิดเงิน (บันทึกค่าใช้จ่าย หาร สรุปใครโอนให้ใคร): [docs/spec/bill.md](docs/spec/bill.md)
-- เลือกบทที่ไม่อยากได้ก่อนสุ่ม (spec ยังไม่ได้ทำ): [docs/spec/avoid-roles.md](docs/spec/avoid-roles.md)
+- เลือกบทที่ไม่อยากได้ก่อนสุ่ม: [docs/spec/avoid-roles.md](docs/spec/avoid-roles.md)
+- เครื่องมือเที่ยว (ค่าใช้จ่ายส่วนตัว วลี เช็กลิสต์ ยังไม่มีหน้าเว็บ): [docs/spec/trip-tools.md](docs/spec/trip-tools.md)
 - ดีไซน์ต้นแบบและที่มาของกติกา: [CHANGELOG.md](CHANGELOG.md) และ [docs/ui/v0-draft.html](docs/ui/v0-draft.html) (draft เดิม ไม่ได้ใช้รันจริง)
 
 ## Stack
@@ -117,7 +118,9 @@ docs/
   spec/workflow.md      spec พฤติกรรม
   spec/bill.md          spec แท็บคิดเงิน
   spec/multi-trip.md    spec หลายทริป + LINE login
-  spec/avoid-roles.md   spec เลือกบทที่ไม่อยากได้ก่อนสุ่ม (ยังไม่ได้ทำ)
+  spec/avoid-roles.md   spec เลือกบทที่ไม่อยากได้ก่อนสุ่ม
+  spec/trip-tools.md    spec เครื่องมือเที่ยว
+  ui/home-tools.html    mockup เครื่องมือเที่ยว
   ui/v0-draft.html      เดโมต้นแบบเดิม (อ้างอิงเท่านั้น)
   ui/avoid-roles.html   mockup หน้าเลือกบทที่ไม่อยากได้
 render.yaml             Render blueprint
