@@ -348,6 +348,11 @@ def test_my_tools_private_per_user_and_trip(world):
     x = ok(ann.post(f"/api/t/{a}/mine/expenses",
                     json={"title": "ราเมน", "amount": "1280", "currency": "JPY", "rate": "0.23", "category": "กิน"}))
     assert x["thb"] == 29440
+    x = ok(ann.put(f"/api/t/{a}/mine/expenses/{x['id']}",
+                   json={"title": "ราเมน 2", "amount": "2000", "currency": "JPY", "rate": "0.23", "category": "กิน"}))
+    assert x["thb"] == 46000 and x["title"] == "ราเมน 2"
+    assert bob.put(f"/api/t/{a}/mine/expenses/{x['id']}",
+                   json={"title": "x", "amount": "1", "currency": "THB", "rate": "1", "category": "กิน"}).status_code == 404
     t = ok(ann.post(f"/api/t/{a}/mine/expenses",
                     json={"title": "กาแฟ", "amount": "95.5", "currency": "THB", "rate": "9", "category": "กิน"}))
     assert t["thb"] == 9550  # baht ignores the rate

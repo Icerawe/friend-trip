@@ -1406,14 +1406,21 @@ class OptionIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
 
 
+class NewOptionIn(OptionIn):
+    # how many options the client saw; a second tap (or a second tab) sending the same count is a duplicate
+    expect: int | None = None
+
+
 @t.post("/polls/{pid}/options")
-def add_option(pid: int, body: OptionIn, r: TripReq = Depends()):
+def add_option(pid: int, body: NewOptionIn, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         need_admin(ctx)
         options_editable(cur, get_poll(cur, ctx.tid, pid))
         cur.execute("SELECT count(*) AS n, coalesce(max(pos), -1) AS mx FROM options WHERE poll_id = %s", (pid,))
         row = cur.fetchone()
+        if body.expect is not None and row["n"] != body.expect:
+            return {"ok": True, "dup": True}
         if row["n"] >= MAX_OPTIONS:
             raise err(409, f"ตัวเลือกได้สูงสุด {MAX_OPTIONS} ตัว")
         cur.execute("INSERT INTO options (poll_id, pos, name) VALUES (%s,%s,%s)", (pid, row["mx"] + 1, body.name.strip()))
@@ -1571,8 +1578,8 @@ class MyExpenseIn(BaseModel):
     spent_on: date | None = None
 
 
-@t.post("/mine/expenses")
-def add_my_expense(body: MyExpenseIn, r: TripReq = Depends()):
+def my_expense_money(body: MyExpenseIn) -> tuple[Decimal, int]:
+    """Validate and price one expense: (rate used, baht in satang)."""
     if body.currency not in CURRENCIES:
         raise err(422, "ไม่รองรับสกุลเงินนี้")
     if body.category not in MY_CATEGORIES:
@@ -1581,6 +1588,12 @@ def add_my_expense(body: MyExpenseIn, r: TripReq = Depends()):
     thb = int((body.amount * rate * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
     if not 0 < thb <= MAX_AMOUNT:
         raise err(422, "ยอดต่อรายการต้องไม่เกิน 10,000,000 บาท")
+    return rate, thb
+
+
+@t.post("/mine/expenses")
+def add_my_expense(body: MyExpenseIn, r: TripReq = Depends()):
+    rate, thb = my_expense_money(body)
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r)
         need_member(ctx)
@@ -1591,6 +1604,25 @@ def add_my_expense(body: MyExpenseIn, r: TripReq = Depends()):
              body.category, body.spent_on),
         )
         return my_expense_out(cur.fetchone())
+
+
+@t.put("/mine/expenses/{eid}")
+def edit_my_expense(eid: int, body: MyExpenseIn, r: TripReq = Depends()):
+    rate, thb = my_expense_money(body)
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_member(ctx)
+        cur.execute(
+            f"""UPDATE my_expenses SET title = %s, amount = %s, currency = %s, rate = %s, thb = %s, category = %s,
+                       spent_on = COALESCE(%s, {TODAY})
+                WHERE id = %s AND trip_id = %s AND user_id = %s RETURNING *""",
+            (body.title.strip(), body.amount, body.currency, rate, thb, body.category, body.spent_on,
+             eid, ctx.tid, ctx.user["id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise err(404, "ไม่มีรายการนี้")
+        return my_expense_out(row)
 
 
 @t.delete("/mine/expenses/{eid}")
@@ -1675,11 +1707,16 @@ app.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="stati
 app.mount("/images", StaticFiles(directory=ROOT / "app" / "static" / "images"), name="images")
 
 
+# The page is one file with all its JS: make browsers (and LINE's webview) check for a new version on every
+# open instead of running a cached copy after a deploy. ETag keeps that check cheap (304 when unchanged).
+PAGE_HEADERS = {"Cache-Control": "no-cache"}
+
+
 @app.get("/")
 def index():
-    return FileResponse(ROOT / "app" / "static" / "index.html")
+    return FileResponse(ROOT / "app" / "static" / "index.html", headers=PAGE_HEADERS)
 
 
 @app.get("/t/{code}")
 def trip_page(code: str):
-    return FileResponse(ROOT / "app" / "static" / "index.html")
+    return FileResponse(ROOT / "app" / "static" / "index.html", headers=PAGE_HEADERS)
