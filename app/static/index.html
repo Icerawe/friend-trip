@@ -226,6 +226,9 @@ main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
 .btab th,.btab td{padding:6px 4px;border-bottom:2px solid var(--soft);text-align:right}
 .btab th:first-child,.btab td:first-child{text-align:left}
 .btab th{font-weight:600;color:var(--muted)}
+.bscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.btab td:not(:first-child),.btab th:not(:first-child){white-space:nowrap}
+@media (max-width:420px){.btab{font-size:12.5px}.btab th,.btab td{padding:6px 3px}}
 .xfer{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:2px solid var(--soft)}
 .xfer.done{opacity:.6}
 .xfer .btn{padding:4px 12px;font-size:14px}
@@ -294,7 +297,7 @@ function api(method,path,body,raw){
   else if(body!==undefined){h['Content-Type']='application/json';opt.body=JSON.stringify(body)}
   return fetch(path,opt).then(function(r){
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok){var m=typeof j.detail==='string'?j.detail:'เกิดข้อผิดพลาด ('+r.status+')';
+      if(!r.ok){var m=typeof j.detail==='string'?j.detail:r.status===422?'ข้อมูลไม่ถูกต้อง (ยอดเงินต่อรายการไม่เกิน 10,000,000 บาท ทศนิยมไม่เกิน 2 ตำแหน่ง)':'เกิดข้อผิดพลาด ('+r.status+')';
         if(r.status===401&&path.indexOf('/api/auth/')!==0&&path!=='/api/me')relogin();
         var er=new Error(m);er.status=r.status;throw er}
       return j;
@@ -745,7 +748,11 @@ document.addEventListener('click',function(e){
 /* ---------- คิดเงิน (bill) ---------- */
 /* money is satang (int) on the wire; the form takes baht */
 function baht(s){var b=s/100;return b.toLocaleString('th-TH',{minimumFractionDigits:s%100?2:0,maximumFractionDigits:2})}
-function toSat(v){var n=parseFloat(String(v).replace(/,/g,''));return isFinite(n)&&n>0?Math.round(n*100):0}
+/* bank rules: digits, optional "," separators, at most 2 decimals. Parsed as integers (no float math). */
+var MAX_SAT=1000000000; /* 10,000,000 baht per expense, same as the server */
+function amtStr(v){return String(v==null?'':v).replace(/,/g,'').trim()}
+function toSat(v){var m=/^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(amtStr(v));return m?Number(m[1])*100+Number(((m[2]||'')+'00').slice(0,2)):0}
+function amtErr(v){var s=amtStr(v);if(!s)return '';if(!/^\d{1,12}(\.\d{1,2})?$/.test(s))return 'ใส่ได้แค่ตัวเลข ทศนิยมไม่เกิน 2 ตำแหน่ง';return toSat(s)>MAX_SAT?'ยอดสูงสุด 10,000,000 บาท':''}
 function loadBill(){
   if(!(S&&(S.me||isAdmin())))return Promise.resolve();
   return api('GET',T+'/bill').then(function(j){
@@ -799,9 +806,9 @@ function summaryHtml(){
   if(!rows.length)return '';
   var me=B.summary.filter(function(s){return s.id===B.me})[0];
   var h='<section class="card"><h2>สรุปยอด</h2><p class="note" style="margin:-4px 0 8px">รวม '+B.expenses.length+' รายการ · '+baht(B.total)+' บาท</p>'
-    +'<table class="btab"><thead><tr><th>ชื่อ</th><th>จ่ายไป</th><th>ส่วนของตัวเอง</th><th>สุทธิ</th></tr></thead><tbody>'
+    +'<div class="bscroll"><table class="btab"><thead><tr><th>ชื่อ</th><th>จ่ายไป</th><th>ส่วนของตัวเอง</th><th>สุทธิ</th></tr></thead><tbody>'
     +rows.map(function(s){return '<tr><td>'+(s.confirmed?'✓ ':'')+esc(pName(s.id))+(s.id===B.me?' (คุณ)':'')+'</td><td>'+baht(s.paid)+'</td><td>'+baht(s.owe)+'</td><td><span class="chip '+(s.net<0?'neg':'pos')+'">'+(s.net>0?'+':'')+baht(s.net)+'</span></td></tr>'}).join('')
-    +'</tbody></table><p class="note">+ ได้เงินคืน · − ต้องจ่ายเพิ่ม · ✓ ยืนยันแล้ว ('+rows.filter(function(s){return s.confirmed}).length+'/'+rows.length+')</p>';
+    +'</tbody></table></div><p class="note">+ ได้เงินคืน · − ต้องจ่ายเพิ่ม · ✓ ยืนยันแล้ว ('+rows.filter(function(s){return s.confirmed}).length+'/'+rows.length+')</p>';
   if(me&&me.involved)h+='<div class="row"><button class="btn'+(me.confirmed?'':' primary')+'" id="bConfirm" data-on="'+(me.confirmed?0:1)+'"'+(me.confirmed&&B.locked?' disabled':'')+'>'+(me.confirmed?'ยกเลิก ยังมียอดไม่ถูก':'ยืนยัน ยอดของฉันถูกต้อง')+'</button></div>';
   if(!B.all_confirmed){h+='<p class="note">รอทุกคนกดยืนยัน แล้วจะขึ้นว่าใครต้องโอนให้ใคร</p></section>';return h}
   if(!B.transfers.length)return h+'<p class="note">ไม่มีใครต้องโอน</p></section>';
@@ -836,6 +843,8 @@ function renderBill(){
 function saveExp(){
   var f=L.bf,amt=toSat(f.amount),shares={};
   if(!f.title.trim()){setStatus('ใส่ชื่อรายการก่อน',true);L.errUntil=Date.now()+3000;return}
+  var bad=amtErr(f.amount)||(f.mode==='custom'&&Object.keys(f.cust).map(function(k){return amtErr(f.cust[k])}).filter(Boolean)[0]);
+  if(bad){setStatus(bad,true);L.errUntil=Date.now()+3000;return}
   if(!amt){setStatus('ใส่ยอดเงินก่อน',true);L.errUntil=Date.now()+3000;return}
   if(f.mode==='equal')Object.keys(f.sel).forEach(function(k){if(f.sel[k])shares[k]=1});
   else Object.keys(f.cust).forEach(function(k){var s=toSat(f.cust[k]);if(s)shares[k]=s});
@@ -854,6 +863,8 @@ $('#v-bill').addEventListener('input',function(e){
   var eq=$('#eqNote'),n=Object.keys(f.sel).filter(function(k){return f.sel[k]}).length,amt=toSat(f.amount);
   if(eq)eq.textContent=n&&amt?'หาร '+n+' คน คนละ ~'+baht(Math.floor(amt/n))+' บาท':'เลือกคนที่หาร';
   if(l&&f.mode==='custom'){l.className='note'+(left?' warn':'');l.textContent=left>0?'เหลืออีก '+baht(left)+' บาท':left<0?'เกินมา '+baht(-left)+' บาท':'ครบพอดี'}
+  var bad=amtErr(f.amount)||(f.mode==='custom'&&Object.keys(f.cust).map(function(k){return amtErr(f.cust[k])}).filter(Boolean)[0]),msg=bad?(eq||l):null;
+  if(msg){msg.className='note warn';msg.textContent=bad}else if(eq)eq.className='note';
 });
 $('#v-bill').addEventListener('change',function(e){
   var t=e.target,f=L.bf;if(!f)return;

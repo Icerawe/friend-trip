@@ -256,11 +256,34 @@ def test_bill_flow_and_isolation(world):
     assert world["ann"].post(f"/api/t/{a}/bill/paid", json=for_bob).status_code == 403
     cross = {"from_id": pb["Dan"], "to_id": pa["Ann"], "amount": 1, "on": True}  # Ann receives, Dan is in B
     assert world["ann"].post(f"/api/t/{a}/bill/paid", json=cross).status_code == 400
-    ok(world["ann"].post(f"/api/t/{a}/bill/paid", json=pay))
+    # the client's amount is ignored: the server stores its own transfer amount
+    ok(world["ann"].post(f"/api/t/{a}/bill/paid", json={**pay, "amount": 1}))
     assert ok(world["ann"].get(f"/api/t/{a}/bill"))["transfers"][0]["paid"]
+    # a pair that isn't a suggested transfer is refused
+    assert world["bob"].post(f"/api/t/{a}/bill/paid", json=for_bob).status_code == 409
 
     ok(world["ann"].post(f"/api/t/{a}/bill/reset"))
     assert ok(world["ann"].get(f"/api/t/{a}/bill"))["expenses"] == []
+
+
+def test_bill_big_amounts(world):
+    """Satang as integers: 10M baht per expense, transfers past int4 (~21.4M baht) still work."""
+    b = world["b"]
+    pb = ids(world["cat"], b)
+    exp = {"title": "villa", "amount": 10_000_000_00, "payer_id": pb["Cat"], "mode": "custom",
+           "shares": {pb["Dan"]: 10_000_000_00}}
+    assert world["cat"].post(f"/api/t/{b}/expenses", json={**exp, "amount": 10_000_000_01}).status_code == 422
+    for _ in range(3):
+        ok(world["cat"].post(f"/api/t/{b}/expenses", json=exp))
+    for who in ("cat", "dan"):
+        ok(world[who].post(f"/api/t/{b}/bill/confirm", json={"on": True}))
+    bill = ok(world["cat"].get(f"/api/t/{b}/bill"))
+    assert bill["total"] == 30_000_000_00
+    [tr] = bill["transfers"]
+    assert tr["from"] == pb["Dan"] and tr["to"] == pb["Cat"] and tr["amount"] == 30_000_000_00
+    ok(world["cat"].post(f"/api/t/{b}/bill/paid", json={"from_id": tr["from"], "to_id": tr["to"], "on": True}))
+    assert ok(world["cat"].get(f"/api/t/{b}/bill"))["transfers"][0]["paid"]
+    ok(world["cat"].post(f"/api/t/{b}/bill/reset"))
 
 
 # ---------- roles ----------

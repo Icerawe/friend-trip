@@ -784,25 +784,20 @@ def settle(net: dict[str, int]) -> list[dict]:
     return out
 
 
-@t.get("/bill")
-def get_bill(r: TripReq = Depends()):
-    with pool.connection() as c, c.cursor() as cur:
-        ctx = open_trip(cur, r)
-        bill_actor(ctx)
-        tid, me = ctx.tid, ctx.me
-        cur.execute("SELECT id, name FROM players WHERE trip_id = %s ORDER BY name", (tid,))
-        players = cur.fetchall()
-        cur.execute("SELECT * FROM expenses WHERE trip_id = %s ORDER BY created_at DESC, id DESC", (tid,))
-        exps = cur.fetchall()
-        cur.execute("SELECT * FROM expense_shares WHERE trip_id = %s", (tid,))
-        shares: dict[int, dict[str, int]] = {}
-        for s in cur.fetchall():
-            shares.setdefault(s["expense_id"], {})[str(s["player_id"])] = s["share"]
-        cur.execute("SELECT player_id FROM bill_confirms WHERE trip_id = %s", (tid,))
-        confirmed = {str(row["player_id"]) for row in cur.fetchall()}
-        cur.execute("SELECT * FROM bill_payments WHERE trip_id = %s", (tid,))
-        paid = {(str(row["from_id"]), str(row["to_id"])): row for row in cur.fetchall()}
-
+def bill_state(cur, tid: int) -> dict:
+    """Everything the bill shows, computed server-side in satang (integers only, never floats)."""
+    cur.execute("SELECT id, name FROM players WHERE trip_id = %s ORDER BY name", (tid,))
+    players = cur.fetchall()
+    cur.execute("SELECT * FROM expenses WHERE trip_id = %s ORDER BY created_at DESC, id DESC", (tid,))
+    exps = cur.fetchall()
+    cur.execute("SELECT * FROM expense_shares WHERE trip_id = %s", (tid,))
+    shares: dict[int, dict[str, int]] = {}
+    for s in cur.fetchall():
+        shares.setdefault(s["expense_id"], {})[str(s["player_id"])] = s["share"]
+    cur.execute("SELECT player_id FROM bill_confirms WHERE trip_id = %s", (tid,))
+    confirmed = {str(row["player_id"]) for row in cur.fetchall()}
+    cur.execute("SELECT * FROM bill_payments WHERE trip_id = %s", (tid,))
+    paid = {(str(row["from_id"]), str(row["to_id"])): row for row in cur.fetchall()}
     paid_sum = {str(p["id"]): 0 for p in players}
     owe_sum = dict(paid_sum)
     for e in exps:
@@ -817,6 +812,21 @@ def get_bill(r: TripReq = Depends()):
     for tr in transfers:
         p = paid.get((tr["from"], tr["to"]))
         tr["paid"] = bool(p and p["amount"] == tr["amount"])
+    return {"players": players, "exps": exps, "shares": shares, "confirmed": confirmed, "paid": paid,
+            "paid_sum": paid_sum, "owe_sum": owe_sum, "net": net, "involved": involved,
+            "all_ok": all_ok, "transfers": transfers}
+
+
+@t.get("/bill")
+def get_bill(r: TripReq = Depends()):
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        bill_actor(ctx)
+        me = ctx.me
+        b = bill_state(cur, ctx.tid)
+    players, exps, shares, confirmed, paid = b["players"], b["exps"], b["shares"], b["confirmed"], b["paid"]
+    paid_sum, owe_sum, net, involved = b["paid_sum"], b["owe_sum"], b["net"], b["involved"]
+    all_ok, transfers = b["all_ok"], b["transfers"]
     base = f"/api/t/{ctx.trip['code']}/expenses"
     return {
         "me": me and str(me["id"]),
@@ -1031,7 +1041,7 @@ def confirm_bill(body: OnIn, r: TripReq = Depends()):
 class PayIn(BaseModel):
     from_id: uuid.UUID
     to_id: uuid.UUID
-    amount: int
+    amount: int | None = None  # ignored: the server stores its own computed transfer amount
     on: bool
 
 
@@ -1048,11 +1058,16 @@ def mark_paid(body: PayIn, r: TripReq = Depends()):
                         (ctx.tid, body.from_id, body.to_id))
             if cur.fetchone()["n"] != 2:
                 raise err(400, "มีชื่อที่ไม่อยู่ในทริปแล้ว รีเฟรชแล้วลองใหม่")
+            want = (str(body.from_id), str(body.to_id))
+            match = [x for x in bill_state(cur, ctx.tid)["transfers"] if (x["from"], x["to"]) == want]
+            if not match:
+                raise err(409, "รายการโอนนี้เปลี่ยนไปแล้ว รีเฟรชแล้วลองใหม่")
+            amount = match[0]["amount"]
             cur.execute(
                 """INSERT INTO bill_payments (trip_id, from_id, to_id, amount, paid_by) VALUES (%s, %s, %s, %s, %s)
                    ON CONFLICT (trip_id, from_id, to_id) DO UPDATE SET amount = EXCLUDED.amount,
                    paid_by = EXCLUDED.paid_by, paid_at = now()""",
-                (ctx.tid, body.from_id, body.to_id, body.amount, ctx.me and ctx.me["id"]),
+                (ctx.tid, body.from_id, body.to_id, amount, ctx.me["id"]),
             )
         else:
             cur.execute("DELETE FROM bill_payments WHERE trip_id = %s AND from_id = %s AND to_id = %s",

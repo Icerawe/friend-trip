@@ -192,10 +192,17 @@ CREATE TABLE IF NOT EXISTS bill_payments (
   trip_id int  NOT NULL,
   from_id uuid NOT NULL,
   to_id   uuid NOT NULL,
-  amount  int  NOT NULL,
+  amount  bigint NOT NULL,  -- satang; one transfer can sum many expenses, so int4 (max ~21.4M baht) is too small
   paid_by uuid REFERENCES players(id) ON DELETE SET NULL,
   paid_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (trip_id, from_id, to_id),
   FOREIGN KEY (trip_id, from_id) REFERENCES players (trip_id, id),
   FOREIGN KEY (trip_id, to_id)   REFERENCES players (trip_id, id)
 );
+-- existing databases: widen once (skip when already bigint, so startup takes no table lock)
+DO $$ BEGIN
+  IF (SELECT data_type FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'bill_payments' AND column_name = 'amount') = 'integer' THEN
+    ALTER TABLE bill_payments ALTER COLUMN amount TYPE bigint;
+  END IF;
+END $$;
