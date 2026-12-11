@@ -49,25 +49,26 @@ p{margin:0}
 .tabs{display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap}
 .tab{flex:1 1 0;min-width:96px;font:700 15px var(--display);padding:10px 12px;border:3px solid var(--ink);border-radius:16px;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 4px 0 var(--ink);transition:transform .08s}
 .tab[aria-selected="true"]{background:var(--sun)}
-.tab.ico{flex:0 0 auto;min-width:0;width:52px;padding:8px 0;display:inline-flex;align-items:center;justify-content:center}
+.tab.ico{flex:1 1 0;min-width:0;padding:10px 0;display:inline-flex;align-items:center;justify-content:center}
 .tab:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
 .tab:focus-visible,.btn:focus-visible,.opt:focus-visible,.seg label:focus-within,.in:focus-visible,.num:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
 .demo{font-size:13px;color:var(--muted);background:var(--soft);border:2px dashed var(--muted);border-radius:12px;padding:6px 12px}
 main{max-width:980px;margin:0 auto;padding:12px 16px 56px}
-.view[hidden]{display:none}
+.view[hidden]{display:none} #hMine[hidden]{display:none!important}
 </style>
 <header class="top">
   <div class="brand">
     <a href="/" aria-label="ทริปของฉัน"><img src="/images/mystery.webp" alt=""></a>
     <div style="flex:1;min-width:0">
       <h1 id="hTitle">ทริปป่วน</h1>
-      <p id="hSub">โหวตลับประจำทริป หารเงินไม่มีใครเบี้ยว</p>
+      <p id="hSub">[description]</p>
+      <a href="/" id="hMine" hidden style="display:inline-block;margin-top:2px;font-size:14px;font-weight:700;color:var(--ink);text-underline-offset:3px">‹ ทริปของฉัน</a>
     </div>
     <span class="me" id="hUser" hidden></span>
   </div>
   <nav class="tabs" id="tabs" role="tablist" aria-label="หน้าจอ" hidden>
-    <button class="tab" role="tab" id="t-play" data-tab="play" aria-selected="true">โหวต</button>
-    <button class="tab" role="tab" id="t-bill" data-tab="bill" aria-selected="false">คิดเงิน</button>
+    <button class="tab ico" role="tab" id="t-play" aria-label="โหวต" title="โหวต" data-tab="play" aria-selected="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>
+    <button class="tab ico" role="tab" id="t-bill" aria-label="คิดเงิน" title="คิดเงิน" data-tab="bill" aria-selected="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18l-2.5-1.5L14 21l-2-1.5L10 21l-2.5-1.5L5 21z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></button>
     <button class="tab ico" role="tab" id="t-rule" data-tab="rule" aria-selected="false" aria-label="กติกา" title="กติกา"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
     <button class="tab ico" role="tab" id="t-admin" data-tab="admin" aria-selected="false" aria-label="แอดมิน" title="แอดมิน"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </nav>
@@ -447,28 +448,24 @@ function renderAdmin(){
    +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะรีเซ็ตบทบาทได้':'รีเซ็ตแล้วทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่ ผลโหวตเรื่องเก่ายังเก็บไว้')+'</p>'
    +'</section>'
    +pollAdminHtml()+'</div>'
-   +'<section class="card"><h2>ผู้เล่นในทริป</h2><div class="plist">'+plist+'</div></section>'
+   +'<section class="card" id="inviteCard"><h2>ผู้เล่นในทริป</h2><div class="plist">'+plist+'</div>'+inviteHtml()+'</section>'
    +'<section class="card"><h2>ตัวละคร</h2><p class="note" style="margin:-4px 0 4px">'+(fixedScores()?'คะแนนของแต่ละบทบาทใช้ตามที่ตั้งไว้ในแต่ละแถว (แก้ได้ตอนไม่มีเรื่องเปิดโหวต)':'คะแนนของแต่ละบทบาทสุ่มใหม่ทุกวัน (ตั้งช่วงได้ที่การ์ดห้อง)')+' ใครโหวตตัวเลือกไหน คะแนนบทบาทจะบวกเข้าตัวเลือกนั้น อาชีพที่ปิดจะไม่ถูกสุ่มและไม่โชว์ให้ผู้เล่นเห็น แก้แล้วบันทึกทันทีเมื่อออกจากช่อง</p>'
    +roles+'</section>'+tripAdminHtml();
 }
 function inviteUrl(){return CFG.liff_id?'https://liff.line.me/'+CFG.liff_id+'/t/'+CODE:location.origin+'/t/'+CODE}
 function inviteHtml(){
   var canShare=LIFF&&LIFF.isApiAvailable&&LIFF.isApiAvailable('shareTargetPicker');
-  return '<section class="card" id="inviteCard"><h2>ชวนเพื่อนเข้าทริป</h2>'
+  return '<h3 style="margin:16px 0 4px">ชวนเพื่อนเข้าทริป</h3>'
     +'<p class="note" style="margin:0 0 8px">ใครมีลิงก์ก็เข้าทริปได้ ส่งเฉพาะในกลุ่มนะ · เข้าแล้ว '+S.players.length+'/'+S.max_players+' คน</p>'
     +'<input class="in" id="inviteUrl" readonly value="'+esc(inviteUrl())+'" aria-label="ลิงก์ชวนเข้าทริป">'
     +'<div class="row">'+(canShare?'<button class="btn primary" id="bShare">ส่งคำเชิญในไลน์</button>':'')
     +'<button class="btn'+(canShare?'':' primary')+'" id="bCopyLink">คัดลอกลิงก์</button>'
-    +(S.players.length>1?'<button class="btn ghost" id="bInviteClose">ปิด</button>':'')+'</div></section>';
+    +'</div>';
 }
-/* invite lives in the play tab: open right after creating a trip (#invite), always while the creator is alone,
-   otherwise behind a "ชวนเพื่อน" button. Any player may invite. */
-function inviteOpen(){return L.invite||S.players.length<2}
+/* invite lives in the admin tab, inside the players card; only admins invite. A new trip opens on #admin. */
 document.addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;
   if(b.id==='bCopyLink'){copyText(inviteUrl(),b);return}
-  if(b.id==='bInvite'){L.invite=true;renderPlay();var c=$('#inviteCard');if(c)c.scrollIntoView({behavior:'smooth',block:'start'});return}
-  if(b.id==='bInviteClose'){L.invite=false;renderPlay();return}
   if(b.id==='bShare'){
     LIFF.shareTargetPicker([{type:'text',text:'มาเข้าทริป "'+S.trip.name+'" กันใน ทริปป่วน\n'+inviteUrl()}])
       .then(function(r){if(r)setStatus('ส่งคำเชิญแล้ว')}).catch(function(e){setStatus('ส่งไม่ได้: '+e.message,true)});return}
@@ -644,12 +641,10 @@ function renderPlay(){
     h+='<div class="row"><button class="btn ghost" data-tab="rule">ดูกติกาและตัวละคร</button></div>';
     v.innerHTML=h;return;
   }
-  /* spec order: (invite) 1 vote, 2 own character, 3 vote history. The full role table lives in the rules tab. */
-  if(inviteOpen())h+=inviteHtml();
+  /* spec order: 1 vote, 2 own character, 3 vote history. The full role table lives in the rules tab. */
   h+=pollPlayHtml(me);
   h+=roleCard(me);
   h+='<div class="row" style="justify-content:center">'
-    +(inviteOpen()?'':'<button class="btn ghost" id="bInvite" style="font-size:14px;padding:4px 12px">ชวนเพื่อน</button>')
     +'<button class="btn ghost" data-tab="rule" style="font-size:14px;padding:4px 12px">ดูกติกาและบทบาททั้งหมด</button></div>';
   h+=historyHtml();
   v.innerHTML=h;
@@ -926,7 +921,7 @@ function renderHome(){
       +(t.admin?'<span class="chip ok">'+ROLE_TH[t.admin]+'</span>':'')+(t.player?'<span class="chip">'+esc(t.player)+'</span>':'')+'</span></a>';
   }).join(''):'<p class="note">ยังไม่มีทริป สร้างใหม่ หรือขอลิงก์จากเพื่อน</p>';
   var can=own<lim.trips,f=L.hf||(L.hf={name:'',player:USER.name.slice(0,12),g:'m'});
-  var form=can?'<label class="fld" for="hTitle" style="display:grid;gap:6px">ชื่อทริป<input class="in" id="hTitle" maxlength="60" autocomplete="off" placeholder="เช่น เชียงใหม่ปีใหม่" value="'+esc(f.name)+'"></label>'
+  var form=can?'<label class="fld" for="hTrip" style="display:grid;gap:6px">ชื่อทริป<input class="in" id="hTrip" maxlength="60" autocomplete="off" placeholder="เช่น เชียงใหม่ปีใหม่" value="'+esc(f.name)+'"></label>'
     +'<label class="fld" for="hPlayer" style="display:grid;gap:6px;margin-top:12px">ชื่อเล่นของคุณในทริป<input class="in" id="hPlayer" maxlength="12" autocomplete="off" value="'+esc(f.player)+'"></label>'
       +'<p class="fld" style="margin-top:14px">เลือกเพศของตัวละคร</p><div class="seg"><label><input type="radio" name="hg" value="m"'+(f.g==='m'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','m')+'" alt="">ชาย</label>'
       +'<label><input type="radio" name="hg" value="f"'+(f.g==='f'?' checked':'')+'><img loading="lazy" decoding="async" src="'+img('guide','f')+'" alt="">หญิง</label></div>'
@@ -934,18 +929,43 @@ function renderHome(){
     :'<p class="note warn">สร้างครบ '+lim.trips+' ทริปแล้ว ลบทริปเก่าในแท็บแอดมินของทริปนั้นก่อน</p>';
   v.innerHTML='<div class="grid2"><section class="card"><h2>ทริปของฉัน</h2>'+list
     +'<div class="row" style="margin-top:16px"><input class="in" id="hCode" maxlength="20" placeholder="มีรหัสทริป? ใส่ที่นี่" style="flex:1" autocomplete="off" aria-label="รหัสทริป"><button class="btn" id="bGo">ไป</button></div></section>'
-    +'<section class="card"><h2>สร้างทริปใหม่</h2><p class="note" style="margin:0 0 4px">คุณเป็นเจ้าของทริป และได้ร่วมเล่นด้วย ระบบสุ่มบทบาทให้ทันที ชวนเพื่อนได้ที่แท็บแอดมิน</p><p class="note" style="margin:0 0 10px;font-size:13px">สร้างแล้ว '+own+'/'+lim.trips+' ทริป · ทริปละไม่เกิน '+lim.players+' คน</p>'+form+'</section></div>'
+    +'<section class="card"><h2>สร้างทริปใหม่</h2><p class="note" style="margin:0 0 4px">คุณเป็นเจ้าของทริป และได้ร่วมเล่นด้วย ระบบสุ่มบทบาทให้ทันที สร้างเสร็จแล้วส่งลิงก์ชวนเพื่อนได้เลย</p><p class="note" style="margin:0 0 10px;font-size:13px">สร้างแล้ว '+own+'/'+lim.trips+' ทริป · ทริปละไม่เกิน '+lim.players+' คน</p>'+form+'</section></div>'
+    +a2hsHtml()
     +'<div class="row" style="justify-content:center"><button class="btn ghost" id="bSignOut" style="font-size:14px;padding:4px 12px">ออกจากระบบ</button></div>';
+}
+/* ---------- add to home screen ----------
+   iOS has no API for it: open the app in the real browser (from LINE) and show the Share → Add to Home Screen steps.
+   Android Chrome gives an install prompt. Hidden once the app already runs from the home screen. */
+var A2HS={prompt:null,guide:/[?&]a2hs=1/.test(location.search)};
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();A2HS.prompt=e;if(HOME&&!editing())renderHome()});
+function standalone(){return navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)}
+function isIOS(){return /iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)}
+function a2hsHtml(){
+  if(standalone())return '';
+  var h='<section class="card" id="a2hsCard"><h2>เพิ่มไว้หน้าจอโฮม</h2>'
+    +'<p class="note" style="margin:0 0 8px">มีไอคอนทริปป่วนบนหน้าจอ เปิดได้เหมือนแอป ไม่ต้องหาลิงก์ในแชต ครั้งแรกที่เปิดจากไอคอนต้องเข้าสู่ระบบ LINE อีกครั้ง</p>';
+  if(!A2HS.guide)return h+'<div class="row"><button class="btn primary" id="bA2hs">เพิ่มไว้หน้าจอโฮม</button></div></section>';
+  if(isIOS())return h+'<ol style="margin:0;padding-left:22px;line-height:1.9">'
+    +'<li>กดปุ่ม <b>แชร์</b> <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="แชร์" style="vertical-align:-3px"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg> ของ Safari (แถบล่างหรือบน)</li>'
+    +'<li>เลื่อนลงแล้วกด <b>เพิ่มไปยังหน้าจอโฮม</b></li><li>กด <b>เพิ่ม</b> มุมขวาบน</li></ol>'
+    +'<p class="note">ถ้าไม่เห็นเมนูนี้ ให้เปิดหน้านี้ใน Safari ก่อน</p></section>';
+  return h+'<p class="note" style="margin:0">เปิดเมนูของเบราว์เซอร์ (⋮) แล้วเลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b></p></section>';
+}
+function a2hs(){
+  if(LIFF&&LIFF.isInClient&&LIFF.isInClient()){LIFF.openWindow({url:location.origin+'/?a2hs=1',external:true});return}
+  if(A2HS.prompt){A2HS.prompt.prompt();A2HS.prompt.userChoice.then(function(){A2HS.prompt=null;renderHome()});return}
+  A2HS.guide=true;renderHome();var c=$('#a2hsCard');if(c)c.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function loadHome(){return api('GET','/api/me').then(function(j){USER=j.user;HOME=j;showUser();if(!editing())renderHome()})}
 $('#v-home').addEventListener('input',function(e){var f=L.hf;if(!f)return;
-  if(e.target.id==='hTitle')f.name=e.target.value;if(e.target.id==='hPlayer')f.player=e.target.value});
+  if(e.target.id==='hTrip')f.name=e.target.value;if(e.target.id==='hPlayer')f.player=e.target.value});
 $('#v-home').addEventListener('change',function(e){var f=L.hf;if(!f)return;
   if(e.target.name==='hg')f.g=e.target.value});
 $('#v-home').addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='hCode')$('#bGo').click()});
 $('#v-home').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;
   if(b.id==='bGo'){var c=$('#hCode').value.trim().toLowerCase().replace(/^.*\/t\//,'').replace(/[^a-z0-9]/g,'');if(c)location.href='/t/'+c;return}
+  if(b.id==='bA2hs'){a2hs();return}
   if(b.id==='bSignOut'){api('POST','/api/auth/logout').then(function(){if(LIFF&&LIFF.isLoggedIn())LIFF.logout();location.reload()});return}
   if(b.id==='bCreate'){
     var f=L.hf,er=$('#createErr');
@@ -953,7 +973,7 @@ $('#v-home').addEventListener('click',function(e){
     if(!f.player.trim()){er.textContent='ใส่ชื่อเล่นของคุณ';er.className='note warn';return}
     if(L.busy)return;L.busy=true;
     api('POST','/api/trips',{name:f.name.trim(),player_name:f.player.trim(),gender:f.g})
-      .then(function(j){location.href='/t/'+j.code+'#invite'})
+      .then(function(j){location.href='/t/'+j.code+'#admin'})
       .catch(function(e){er.textContent=e.message;er.className='note warn'}).then(function(){L.busy=false});
   }
 });
@@ -1010,11 +1030,11 @@ function signIn(){
 function start(){
   sessionStorage.removeItem('ft_relogin');showUser();
   if(!CODE){$('#v-home').hidden=false;loadHome();return}
-  $('#tabs').hidden=false;
+  $('#tabs').hidden=false;$('#hMine').hidden=false;
   document.addEventListener('click',function(e){var b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
   window.addEventListener('hashchange',function(){var h=location.hash.replace('#','');if(['play','rule','bill','admin'].indexOf(h)>=0&&h!==L.tab)setTab(h)});
   var h0=location.hash.replace('#','');
-  if(h0==='invite'){L.invite=true;h0='play';try{history.replaceState(null,'','#play')}catch(e){}}
+  if(h0==='invite'){h0='admin';try{history.replaceState(null,'','#admin')}catch(e){}}
   L.tab=['play','rule','bill','admin'].indexOf(h0)>=0?h0:'play';
   ['play','rule','bill','admin'].forEach(function(k){$('#v-'+k).hidden=(k!==L.tab);$('#t-'+k).setAttribute('aria-selected',k===L.tab?'true':'false')});
   poll(true);
