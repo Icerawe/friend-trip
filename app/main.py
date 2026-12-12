@@ -73,7 +73,7 @@ MIN_OPTIONS, MAX_OPTIONS = 2, 6
 HISTORY_LIMIT = 20
 # Usage limits per tier (users.tier). A trip's player cap follows its owner's tier. docs/spec/multi-trip.md
 TIERS = {
-    "default": {"trips": 3, "players": 10},  # trips a user may own at once / players per trip
+    "default": {"trips": 3, "players": 15},  # trips a user may own at once / players per trip
 }
 
 
