@@ -52,9 +52,11 @@ def ok(r, status=200):
     return r.json()
 
 
-def new_trip(made, client, name, player="me", gender="m"):
-    code = ok(client.post("/api/trips", json={"name": name, "player_name": player, "gender": gender}))["code"]
+def new_trip(made, client, name, player="me", gender="m", size=5):
+    """Create a trip, then the creator joins it like any friend (creating no longer adds a player)."""
+    code = ok(client.post("/api/trips", json={"name": name, "size": size}))["code"]
     made.append((client, code))
+    ok(client.post(f"/api/t/{code}/join", json={"name": player, "gender": gender}))
     return code
 
 
@@ -78,7 +80,7 @@ def state(c, code):
 def test_needs_sign_in(server, world):
     anon = TestClient(app)
     assert anon.get(f"/api/t/{world['a']}/state").status_code == 401
-    assert anon.post("/api/trips", json={"name": "x", "player_name": "x", "gender": "m"}).status_code == 401
+    assert anon.post("/api/trips", json={"name": "x"}).status_code == 401
     assert anon.get("/api/me").status_code == 401
 
 
@@ -119,21 +121,43 @@ def test_trip_quota(server, made):
     heavy = user(server, "heavy")
     for i in range(3):
         new_trip(made, heavy, f"q{i}")
-    assert heavy.post("/api/trips", json={"name": "q4", "player_name": "me", "gender": "m"}).status_code == 409
+    assert heavy.post("/api/trips", json={"name": "q4"}).status_code == 409
 
 
-def test_creator_must_play(server):
+def test_size_order_covers_every_role():
+    from app.main import SIZE_ORDER, limits, roles_json
+    assert sorted(SIZE_ORDER) == sorted(r["id"] for r in roles_json())
+    assert len(SIZE_ORDER) >= limits("default")["players"]
+
+
+def test_new_trip_sized_and_creator_not_yet_playing(server, made):
     c = user(server, "lazy")
-    assert c.post("/api/trips", json={"name": "no player"}).status_code == 422
+    assert c.post("/api/trips", json={"name": "too big", "size": 16}).status_code == 422  # tier cap: 15
+    code = ok(c.post("/api/trips", json={"name": "three", "size": 3}))["code"]
+    made.append((c, code))
+    s = state(c, code)
+    assert s["is_owner"] and s["me"] is None and s["players"] == []
+    assert s["score_range"] == 3 and s["free_slots"] == 3
+    assert sorted(r["id"] for r in s["roles"] if r["enabled"]) == ["guide", "loan", "rider"]
+    assert all(r["count"] == 1 for r in s["roles"] if r["enabled"])
+    # nobody in the trip yet: a poll can be drafted but not opened (it could never close)
+    pid = ok(c.post(f"/api/t/{code}/polls", json={"title": "x"}))["id"]
+    for n in ("a", "b"):
+        ok(c.post(f"/api/t/{code}/polls/{pid}/options", json={"name": n}))
+    assert c.post(f"/api/t/{code}/polls/{pid}/open").status_code == 409
+    ok(c.delete(f"/api/t/{code}/polls/{pid}"))
+    # the creator then joins like a friend, avoid list included
+    ok(c.post(f"/api/t/{code}/join", json={"name": "Me", "gender": "f", "avoid": ["guide", "loan"]}))
+    assert state(c, code)["me"]["role_id"] == "rider"
 
 
-def test_trip_holds_at_most_10_players(server, made):
+def test_trip_holds_at_most_15_players(server, made):
     boss = user(server, "boss")
     code = new_trip(made, boss, "big", player="P0")
     ok(boss.post(f"/api/t/{code}/roles/preset", json={"preset": "all"}))  # plenty of role slots
-    for i in range(1, 10):
+    for i in range(1, 15):
         ok(user(server, f"p{i}").post(f"/api/t/{code}/join", json={"name": f"P{i}", "gender": "m"}))
-    r = user(server, "p10").post(f"/api/t/{code}/join", json={"name": "P10", "gender": "m"})
+    r = user(server, "p15").post(f"/api/t/{code}/join", json={"name": "P15", "gender": "m"})
     assert r.status_code == 409 and "เต็ม" in r.json()["detail"]
 
 
@@ -297,6 +321,17 @@ def test_roles_are_per_trip(world):
     assert not rb["doctor"]["enabled"]
 
 
+def test_only_own_score_today(world):
+    """Today's score is sent for your own role only, admins included; everyone gets the defaults."""
+    for who in ("ann", "bob"):
+        st = state(world[who], world["a"])
+        scored = [r["id"] for r in st["roles"] if r["score"] is not None]
+        assert scored == [st["me"]["role_id"]]
+        assert st["score_mode"] == "random"  # new trips draw daily scores
+        assert isinstance(next(r for r in st["roles"] if r["id"] == st["me"]["role_id"])["score"], int)
+        assert all("fixed_score" in r for r in st["roles"])
+
+
 def test_kick_player_of_other_trip(world):
     dan_id = state(world["dan"], world["b"])["me"]["id"]
     assert world["ann"].delete(f"/api/t/{world['a']}/players/{dan_id}").status_code == 404
@@ -305,7 +340,7 @@ def test_kick_player_of_other_trip(world):
 
 def test_delete_trip_owner_only(server, made):
     own, other = user(server, "own"), user(server, "other")
-    code = ok(own.post("/api/trips", json={"name": "tmp", "player_name": "O", "gender": "m"}))["code"]
+    code = ok(own.post("/api/trips", json={"name": "tmp"}))["code"]
     ok(other.post(f"/api/t/{code}/join", json={"name": "P", "gender": "f"}))
     assert other.request("DELETE", f"/api/t/{code}", json={"confirm": code}).status_code == 403
     assert own.request("DELETE", f"/api/t/{code}", json={"confirm": "wrong"}).status_code == 400

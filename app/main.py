@@ -66,7 +66,8 @@ DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
 # Role presets by trip size: enabled roles, one slot each. "all" = every role at its roles.json count.
 PRESET5 = ["guide", "loan", "rider", "photo", "foodie"]
 PRESETS = {"p5": PRESET5, "p10": PRESET5 + ["doctor", "house", "dj", "diplomat", "beggar"]}
-DEFAULT_PRESET = "p5"
+# a new trip for n people opens the first n of these, one slot each (15 = every role; the touchiest names last)
+SIZE_ORDER = PRESETS["p10"] + ["wiki", "guard", "coder", "follower", "local"]
 MAX_PHOTO = 3 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
@@ -539,10 +540,10 @@ def me(ft_session: str | None = Cookie(None)):
 # ---------- trips ----------
 
 class TripIn(BaseModel):
-    """The creator always plays in their own trip: their nickname and gender come with the trip."""
+    """A new trip: its name and how many people are going. The creator is the owner but not yet a
+    player: they set up the roles first, then join and draw a role like everyone else."""
     name: str = Field(min_length=1, max_length=60)
-    player_name: str = Field(min_length=1, max_length=12)
-    gender: str = Field(pattern="^[mf]$")
+    size: int = Field(5, ge=1, le=20)
 
 
 @app.post("/api/trips")
@@ -558,14 +559,17 @@ def create_trip(body: TripIn, ft_session: str | None = Cookie(None)):
         max_trips = limits(user["tier"])["trips"]
         if cur.fetchone()["n"] >= max_trips:
             raise err(409, f"สร้างทริปได้สูงสุด {max_trips} ทริป ลบทริปเก่าก่อน")
+        cap = limits(user["tier"])["players"]
+        if body.size > cap:
+            raise err(422, f"ทริปละไม่เกิน {cap} คน")
         code = new_code(cur)
-        cur.execute("INSERT INTO trips (code, name, created_by) VALUES (%s, %s, %s) RETURNING id",
-                    (code, body.name.strip(), user["id"]))
+        # score_range doubles as "how many people this trip is planned for"
+        cur.execute("INSERT INTO trips (code, name, created_by, score_range) VALUES (%s, %s, %s, %s) RETURNING id",
+                    (code, body.name.strip(), user["id"], body.size))
         tid = cur.fetchone()["id"]
         cur.execute("INSERT INTO trip_admins (trip_id, user_id, role) VALUES (%s, %s, 'owner')", (tid, user["id"]))
         sync_roles(cur, tid)
-        apply_preset(cur, tid, DEFAULT_PRESET)
-        add_player(cur, tid, user["id"], body.player_name, body.gender)
+        apply_roles(cur, tid, SIZE_ORDER[:body.size])
     return {"ok": True, "code": code}
 
 
@@ -680,7 +684,8 @@ def state(r: TripReq = Depends()):
         "max_players": max_players,
         "roles": [
             {**{k: r[k] for k in ("id", "name_m", "name_f", "count", "enabled", "duty", "fixed_score")},
-             "score": scores.get(r["id"], 0)}
+             # today's score only for your own role: the rest would expose a friend's weight
+             "score": scores.get(r["id"], 0) if me and me["role_id"] == r["id"] else None}
             for r in roles
             if admin or (r["enabled"] and r["count"] > 0) or r["id"] in needed
         ],
@@ -1237,14 +1242,20 @@ class PresetIn(BaseModel):
 
 
 def apply_preset(cur, tid: int, name: str) -> int:
-    """Enable the preset's roles (1 slot each; "all" = every role at its roles.json count).
+    """Enable the preset's roles (1 slot each; "all" = every role at its roles.json count)."""
+    return apply_roles(cur, tid, None if name == "all" else PRESETS[name])
+
+
+def apply_roles(cur, tid: int, ids: list[str] | None) -> int:
+    """Enable exactly these roles, 1 slot each (None = every role at its roles.json count).
     A role someone already holds is never switched off. Returns how many were kept on that way."""
     counts = {r["id"]: r["count"] for r in roles_json()}
     held = holders(cur, tid)
     cur.execute("SELECT id FROM roles WHERE trip_id = %s", (tid,))
     skipped = 0
+    name = "all" if ids is None else ""
     for rid in [row["id"] for row in cur.fetchall()]:
-        want = name == "all" or rid in PRESETS[name]
+        want = ids is None or rid in ids
         if not want and rid in held:
             skipped += 1
             continue
@@ -1382,6 +1393,10 @@ def open_poll(pid: int, r: TripReq = Depends()):
         n = cur.fetchone()["n"]
         if not MIN_OPTIONS <= n <= MAX_OPTIONS:
             raise err(409, f"ต้องมีตัวเลือก {MIN_OPTIONS} ถึง {MAX_OPTIONS} ตัวก่อนเปิดโหวต")
+        # an open poll with nobody to vote could never be closed (close needs a vote)
+        cur.execute("SELECT EXISTS (SELECT 1 FROM players WHERE trip_id = %s) AS x", (ctx.tid,))
+        if not cur.fetchone()["x"]:
+            raise err(409, "ยังไม่มีใครเข้าทริป เข้าทริปก่อนแล้วค่อยเปิดโหวต")
         cur.execute("UPDATE polls SET status = 'open' WHERE id = %s AND trip_id = %s", (pid, ctx.tid))
     return {"ok": True}
 
