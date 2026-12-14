@@ -409,3 +409,173 @@ def test_my_tools_private_per_user_and_trip(world):
     for bad in ({"amount": "1.234"}, {"currency": "XYZ"}, {"category": "x"}, {"amount": "0"}):
         body = {"title": "x", "amount": "1", "currency": "THB", "rate": "1", "category": "กิน", **bad}
         assert ann.post(f"/api/t/{a}/mine/expenses", json=body).status_code == 422
+
+
+# ---------- option photos in S3 (docs/spec/option-photos-s3.md) ----------
+
+PNG = bytes.fromhex(  # 1x1 transparent PNG
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+
+
+def option_row(oid):
+    from app.main import pool
+    with pool.connection() as c:
+        return c.execute("SELECT photo_key, photo, photo_rev FROM options WHERE id = %s", (oid,)).fetchone()
+
+
+def in_s3(key):
+    from app import storage
+    return storage.get(key) is not None  # get() gives None for a missing file
+
+
+def add_opt(client, code, pid, name):
+    ok(client.post(f"/api/t/{code}/polls/{pid}/options", json={"name": name}))
+    return next(o["id"] for o in state(client, code)["current"]["options"] if o["name"] == name)
+
+
+def draft_with_photo(client, code, title="photos"):
+    pid = ok(client.post(f"/api/t/{code}/polls", json={"title": title}))["id"]
+    oid = add_opt(client, code, pid, "A")
+    ok(client.put(f"/api/t/{code}/options/{oid}/photo", content=PNG, headers={"content-type": "image/png"}))
+    key = option_row(oid)["photo_key"]
+    assert key and in_s3(key)
+    return pid, oid, key
+
+
+def test_option_photos_live_in_s3(server, made):
+    from app import storage
+    if not storage.enabled():
+        pytest.skip("S3 not configured")
+    eve, fay = user(server, "eve"), user(server, "fay")
+    code = new_trip(made, eve, "Photo trip")
+    ok(fay.post(f"/api/t/{code}/join", json={"name": "Fay", "gender": "f"}))
+    assert state(eve, code)["admin"]["uploads"] is True
+
+    pid, oid, key = draft_with_photo(eve, code)
+    assert key.startswith(f"photos/trip={code}/poll={pid}/option={oid}/") and key.endswith(".png")
+    row = option_row(oid)
+    assert row["photo"] is None and row["photo_rev"] == 1
+    url = next(o for o in state(eve, code)["current"]["options"] if o["id"] == oid)["photo"]
+    assert url.endswith("?v=1")
+    r = eve.get(url)
+    assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"
+    # players can't upload; wrong type / empty refused
+    assert fay.put(f"/api/t/{code}/options/{oid}/photo", content=PNG,
+                   headers={"content-type": "image/png"}).status_code == 403
+    assert eve.put(f"/api/t/{code}/options/{oid}/photo", content=b"x",
+                   headers={"content-type": "image/gif"}).status_code == 415
+
+    # replacing drops the old file
+    ok(eve.put(f"/api/t/{code}/options/{oid}/photo", content=PNG, headers={"content-type": "image/png"}))
+    new = option_row(oid)
+    assert new["photo_key"] != key and new["photo_rev"] == 2 and not in_s3(key) and in_s3(new["photo_key"])
+
+    # legacy bytea row still served until the move script runs
+    oid2 = add_opt(eve, code, pid, "B")
+    from app.main import pool
+    with pool.connection() as c:
+        c.execute("UPDATE options SET photo = %s, photo_mime = 'image/png', photo_rev = 1 WHERE id = %s", (PNG, oid2))
+    assert next(o for o in state(eve, code)["current"]["options"] if o["id"] == oid2)["photo"]
+    assert eve.get(f"/api/t/{code}/options/{oid2}/photo?v=1").content == PNG
+
+    # delete option -> file gone
+    ok(eve.delete(f"/api/t/{code}/options/{oid}"))
+    assert not in_s3(new["photo_key"])
+    # delete draft poll -> its files gone (uploading over the legacy row also clears its bytea)
+    ok(eve.put(f"/api/t/{code}/options/{oid2}/photo", content=PNG, headers={"content-type": "image/png"}))
+    row2 = option_row(oid2)
+    assert row2["photo"] is None and row2["photo_key"]
+    ok(eve.delete(f"/api/t/{code}/polls/{pid}"))
+    key3 = row2["photo_key"]
+    _, _, key4 = draft_with_photo(eve, code, "photos 3")
+    ok(eve.post(f"/api/t/{code}/polls/reset"))
+    assert not in_s3(key3) and not in_s3(key4)
+    # delete trip -> its files gone
+    _, _, key5 = draft_with_photo(eve, code, "photos 4")
+    ok(eve.request("DELETE", f"/api/t/{code}", json={"confirm": code}))
+    assert not in_s3(key5)
+
+
+def _swap_key_while_deleting(client, code, oid, delete_url):
+    """Hold the option row like an upload's commit step would, start a delete that has to wait for it, then
+    commit a new photo key. The delete must clean up the NEW key (it was uploaded after the delete began)."""
+    import threading
+    import time
+
+    import psycopg
+    from app import storage
+    from app.main import SCHEMA, conninfo
+    from psycopg import sql
+
+    new_key = f"photos/trip={code}/race-{uuid.uuid4().hex[:6]}.png"
+    storage.put(new_key, PNG, "image/png")
+    res = {}
+    with psycopg.connect(conninfo(), prepare_threshold=None) as c:
+        c.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(SCHEMA)))
+        c.execute("SELECT 1 FROM options WHERE id = %s FOR UPDATE", (oid,))
+        th = threading.Thread(target=lambda: res.setdefault("r", client.delete(delete_url)))
+        th.start()
+        time.sleep(1.5)  # the delete request is now blocked on our row lock
+        c.execute("UPDATE options SET photo_key = %s WHERE id = %s", (new_key, oid))
+        c.commit()
+    th.join(20)
+    assert res["r"].status_code == 200, res["r"].text
+    return new_key
+
+
+def test_option_photos_upload_landing_during_delete_leaves_no_orphan(server, made):
+    from app import storage
+    if not storage.enabled():
+        pytest.skip("S3 not configured")
+    gus = user(server, "gus")
+    code = new_trip(made, gus, "Photo race")
+    # delete option
+    pid, oid, key = draft_with_photo(gus, code)
+    new_key = _swap_key_while_deleting(gus, code, oid, f"/api/t/{code}/options/{oid}")
+    assert not in_s3(new_key), "file uploaded while the option was being deleted was left in S3"
+    ok(gus.delete(f"/api/t/{code}/polls/{pid}"))  # one unclosed poll at a time
+    # delete poll
+    pid, oid, key = draft_with_photo(gus, code, "race 2")
+    new_key = _swap_key_while_deleting(gus, code, oid, f"/api/t/{code}/polls/{pid}")
+    assert not in_s3(new_key), "file uploaded while the poll was being deleted was left in S3"
+
+
+def test_move_option_photos_script(server, made):
+    from app import storage
+    if not storage.enabled():
+        pytest.skip("S3 not configured")
+    import importlib.util
+    import pathlib
+
+    import psycopg
+    from app.main import SCHEMA, conninfo, pool
+    from psycopg import sql
+    from psycopg.rows import dict_row
+
+    spec = importlib.util.spec_from_file_location(
+        "move_option_photos", pathlib.Path(__file__).parent.parent / "scripts" / "move_option_photos.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    hal = user(server, "hal")
+    code = new_trip(made, hal, "Move photos")
+    pid = ok(hal.post(f"/api/t/{code}/polls", json={"title": "legacy"}))["id"]
+    legacy, plain = add_opt(hal, code, pid, "L"), add_opt(hal, code, pid, "N")
+    with pool.connection() as c:
+        c.execute("UPDATE options SET photo = %s, photo_mime = 'image/png', photo_rev = 3 WHERE id = %s", (PNG, legacy))
+
+    def run(apply):
+        with psycopg.connect(conninfo(), row_factory=dict_row, prepare_threshold=None) as c:
+            c.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(SCHEMA)))
+            return mod.move(c, apply, ids=[legacy, plain])
+
+    assert run(False) == (0, 0) and option_row(legacy)["photo"] is not None  # dry run changes nothing
+    assert run(True) == (1, 0)
+    row = option_row(legacy)
+    assert row["photo"] is None and row["photo_rev"] == 3 and in_s3(row["photo_key"])
+    assert hal.get(f"/api/t/{code}/options/{legacy}/photo?v=3").content == PNG
+    assert option_row(plain)["photo_key"] is None  # option without a photo untouched
+    assert run(True) == (0, 0)  # re-run is a no-op
+    ok(hal.delete(f"/api/t/{code}/polls/{pid}"))
+    assert not in_s3(row["photo_key"])

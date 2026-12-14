@@ -532,7 +532,7 @@ function pollAdminHtml(){
   var opts=P.options.map(function(o,i){
     var canDel=editable&&(P.status==='draft'||P.options.length>2);
     return '<div class="orow" style="align-items:center"><span class="thumb">'+photoHtml(o)+'</span><input class="in" data-o="'+o.id+'" aria-label="ตัวเลือกที่ '+(i+1)+'" value="'+esc(o.name)+'" maxlength="40">'
-      +'<label class="btn up">รูป<input type="file" accept="image/*" data-up="'+o.id+'" aria-label="อัปโหลดรูปของตัวเลือกที่ '+(i+1)+'"></label>'
+      +(S.admin.uploads?'<label class="btn up">รูป<input type="file" accept="image/*" data-up="'+o.id+'" aria-label="อัปโหลดรูปของตัวเลือกที่ '+(i+1)+'"></label>':'')
       +'<button class="btn" data-del="'+o.id+'" aria-label="ลบตัวเลือก"'+(canDel?'':' disabled')+'>ลบ</button></div>';
   }).join('')||'<p class="note">ยังไม่มีตัวเลือก</p>';
   var h='<section class="card" data-fold="poll" data-sum="'+esc(STATUS_TH[P.status]+' · '+P.title+(P.status==='draft'?'':' · โหวตแล้ว '+votedCount()+'/'+n))+'"><h2>เรื่องที่จะโหวต</h2>'

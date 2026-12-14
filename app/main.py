@@ -43,6 +43,7 @@ from fastapi import (
     Request,
     Response,
 )
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import sql
@@ -611,7 +612,7 @@ def state(r: TripReq = Depends()):
         closed = cur.fetchall()
         ids = [p["id"] for p in closed] + ([current["id"]] if current else [])
         cur.execute(
-            """SELECT id, poll_id, name, photo_rev, photo IS NOT NULL AS has_photo
+            """SELECT id, poll_id, name, photo_rev, (photo_key IS NOT NULL OR photo IS NOT NULL) AS has_photo
                FROM options WHERE poll_id = ANY(%s) ORDER BY pos, id""",
             (ids,),
         )
@@ -700,6 +701,7 @@ def state(r: TripReq = Depends()):
     if admin:
         out["admin"] = {
             "held": sorted({p["role_id"] for p in players}),
+            "uploads": storage.enabled(),  # option photos need S3
             "admins": [{"user_id": str(a["user_id"]), "role": a["role"], "name": a["display_name"]} for a in admins],
             # players signed in with LINE who aren't admins yet: candidates for "make admin"
             "promotable": [{"user_id": str(p["user_id"]), "name": p["name"]} for p in players
@@ -768,10 +770,23 @@ def photo(oid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r)
         row = get_option(cur, ctx.tid, oid)
-    if row["photo"] is None:
+    data = None
+    if row["photo_key"] and storage.enabled():
+        data = storage.get(row["photo_key"])
+    elif row["photo"] is not None:  # legacy bytea, until scripts/move_option_photos.py has run
+        data = bytes(row["photo"])
+    if data is None:
         raise err(404, "ไม่มีรูป")
-    return Response(bytes(row["photo"]), media_type=row["photo_mime"],
+    return Response(data, media_type=row["photo_mime"],
                     headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+def photo_keys(cur, where: str, params: tuple) -> list[str]:
+    """S3 keys of option photos under `where` (on polls p / options o), to delete after commit.
+    FOR UPDATE: a concurrent upload then waits for this transaction and finds its option gone (no orphan)."""
+    cur.execute(sql.SQL("SELECT o.photo_key FROM options o JOIN polls p ON p.id = o.poll_id "
+                        "WHERE o.photo_key IS NOT NULL AND ") + sql.SQL(where) + sql.SQL(" FOR UPDATE OF o"), params)
+    return [row["photo_key"] for row in cur.fetchall()]
 
 
 # ---------- trip: คิดเงิน (bill) ----------
@@ -1045,9 +1060,10 @@ def get_receipt(eid: int, r: TripReq = Depends()):
         bill_actor(ctx)  # players and admins of this trip only
         cur.execute("SELECT receipt_key, receipt_mime FROM expenses WHERE id = %s AND trip_id = %s", (eid, ctx.tid))
         row = cur.fetchone()
-    if not row or not row["receipt_key"] or not storage.enabled():
+    data = row and row["receipt_key"] and storage.enabled() and storage.get(row["receipt_key"])
+    if not data:
         raise err(404, "ไม่มีรูป")
-    return Response(storage.get(row["receipt_key"]), media_type=row["receipt_mime"],
+    return Response(data, media_type=row["receipt_mime"],
                     headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
@@ -1156,7 +1172,7 @@ class DeleteTripIn(BaseModel):
 
 @t.delete("")
 def delete_trip(body: DeleteTripIn, r: TripReq = Depends()):
-    """Owner only: delete the trip with everything in it, and its receipt files."""
+    """Owner only: delete the trip with everything in it, and its receipt and option photo files."""
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         if not ctx.owner:
@@ -1164,7 +1180,7 @@ def delete_trip(body: DeleteTripIn, r: TripReq = Depends()):
         if body.confirm != ctx.trip["code"]:
             raise err(400, "พิมพ์รหัสทริปให้ตรงเพื่อยืนยัน")
         cur.execute("SELECT receipt_key FROM expenses WHERE trip_id = %s AND receipt_key IS NOT NULL", (ctx.tid,))
-        keys = [row["receipt_key"] for row in cur.fetchall()]
+        keys = [row["receipt_key"] for row in cur.fetchall()] + photo_keys(cur, "p.trip_id = %s", (ctx.tid,))
         # votes/options go with polls; shares/confirms/payments must go before players (composite FKs)
         for table in ("bill_payments", "bill_confirms", "expense_shares", "expenses", "polls"):
             cur.execute(sql.SQL("DELETE FROM {} WHERE trip_id = %s").format(sql.Identifier(table)), (ctx.tid,))
@@ -1298,8 +1314,10 @@ def reset_polls(r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         need_admin(ctx)
+        keys = photo_keys(cur, "p.trip_id = %s", (ctx.tid,))
         cur.execute("DELETE FROM polls WHERE trip_id = %s", (ctx.tid,))
         n = cur.rowcount
+    storage.delete(keys)
     return {"ok": True, "deleted": n}
 
 
@@ -1378,7 +1396,9 @@ def delete_poll(pid: int, r: TripReq = Depends()):
         need_admin(ctx)
         if get_poll(cur, ctx.tid, pid)["status"] != "draft":
             raise err(409, "ลบได้เฉพาะเรื่องที่ยังไม่เปิดโหวต")
+        keys = photo_keys(cur, "p.id = %s AND p.trip_id = %s", (pid, ctx.tid))
         cur.execute("DELETE FROM polls WHERE id = %s AND trip_id = %s", (pid, ctx.tid))
+    storage.delete(keys)
     return {"ok": True}
 
 
@@ -1457,19 +1477,24 @@ def delete_option(oid: int, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         need_admin(ctx)
-        poll = get_poll(cur, ctx.tid, get_option(cur, ctx.tid, oid)["poll_id"])
+        opt = get_option(cur, ctx.tid, oid)
+        poll = get_poll(cur, ctx.tid, opt["poll_id"])
         options_editable(cur, poll)
         if poll["status"] == "open":
             cur.execute("SELECT count(*) AS n FROM options WHERE poll_id = %s", (poll["id"],))
             if cur.fetchone()["n"] <= MIN_OPTIONS:
                 raise err(409, f"เปิดโหวตอยู่ ต้องมีอย่างน้อย {MIN_OPTIONS} ตัวเลือก")
-        cur.execute("DELETE FROM options WHERE id = %s", (oid,))
+        cur.execute("DELETE FROM options WHERE id = %s RETURNING photo_key", (oid,))
+        gone = cur.fetchone()  # key as of the delete, not the earlier read: an upload may have landed in between
+    storage.delete([gone["photo_key"]] if gone else [])
     return {"ok": True}
 
 
 @t.put("/options/{oid}/photo")
 async def upload_photo(oid: int, request: Request, r: TripReq = Depends()):
-    """Raw image body. The browser already shrinks it to ≤800px JPEG before sending."""
+    """Raw image body. The browser already shrinks it to ≤800px JPEG before sending. Stored in S3 like receipts."""
+    if not storage.enabled():
+        raise err(503, "ยังไม่ได้ตั้งค่าที่เก็บไฟล์ (S3)")
     mime = request.headers.get("content-type", "").split(";")[0]
     if mime not in PHOTO_TYPES:
         raise err(415, "รองรับเฉพาะ JPEG, PNG, WebP")
@@ -1479,12 +1504,29 @@ async def upload_photo(oid: int, request: Request, r: TripReq = Depends()):
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r)
         need_admin(ctx)
-        get_option(cur, ctx.tid, oid)
+        key = photo_key(cur, ctx, get_option(cur, ctx.tid, oid), mime)
+    await run_in_threadpool(storage.put, key, data, mime)  # blocking boto3: keep it off the event loop
+    with pool.connection() as c, c.cursor() as cur:
+        cur.execute("SELECT photo_key FROM options WHERE id = %s FOR UPDATE", (oid,))
+        row = cur.fetchone()
+        if not row:  # deleted while uploading
+            await run_in_threadpool(storage.delete, [key])
+            raise err(404, "ไม่มีตัวเลือกนี้")
         cur.execute(
-            "UPDATE options SET photo = %s, photo_mime = %s, photo_rev = photo_rev + 1 WHERE id = %s",
-            (data, mime, oid),
+            """UPDATE options SET photo_key = %s, photo = NULL, photo_mime = %s, photo_rev = photo_rev + 1
+               WHERE id = %s""",
+            (key, mime, oid),
         )
+    await run_in_threadpool(storage.delete, [row["photo_key"]])
     return {"ok": True}
+
+
+def photo_key(cur, ctx: Ctx, opt: dict, mime: str) -> str:
+    """photos/trip=<code>/poll=<id>/option=<id>/<upload time>-<rand>.<ext> (Asia/Bangkok)"""
+    cur.execute("SELECT to_char(now() AT TIME ZONE 'Asia/Bangkok', 'YYYYMMDD-HH24MISS') AS ts")
+    ts = cur.fetchone()["ts"]
+    return (f"photos/trip={ctx.trip['code']}/poll={opt['poll_id']}/option={opt['id']}/"
+            f"{ts}-{secrets.token_hex(3)}.{mime.split('/')[1]}")
 
 
 # ---------- trip: เครื่องมือเที่ยว (my tools) ----------

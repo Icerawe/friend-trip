@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS options (
   photo_rev  int  NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS options_poll ON options (poll_id);
+-- option photos live in S3 (docs/spec/option-photos-s3.md); photo bytea is legacy until moved
+ALTER TABLE options ADD COLUMN IF NOT EXISTS photo_key text;
 
 -- Who the voter was and what their vote weighed is copied in at vote time, so old results survive a role reset
 -- or a later score edit. role_id is that snapshot too, so it has no FK to roles.
