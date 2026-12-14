@@ -11,6 +11,7 @@ import uuid
 import pytest
 
 os.environ["DEV_LOGIN"] = "1"  # before app.main is imported
+os.environ["DONATE_PROMPTPAY"] = "0800000000"  # turns the "สรุปทริป" donation card on
 
 from dotenv import load_dotenv  # noqa: E402
 
@@ -20,7 +21,7 @@ if not os.environ.get("DB_SCHEMA", "").endswith(("_uat", "_dev", "_test")):
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app  # noqa: E402
+from app.main import app, pool  # noqa: E402
 
 RUN = uuid.uuid4().hex[:6]  # keeps fake users of parallel / repeated runs apart
 
@@ -31,13 +32,16 @@ def server():
         yield c
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="module", autouse=True)  # autouse: the user cleanup runs even if no test asks for it
 def made(server):
-    """Codes of trips created in this module, deleted afterwards by their owner client."""
+    """Codes of trips created in this module, deleted afterwards by their owner client.
+    Then the fake users of this run (dev:<name>-<RUN>) are deleted too, so test runs leave nothing behind."""
     out: list[tuple[TestClient, str]] = []
     yield out
     for client, code in out:
         client.request("DELETE", f"/api/t/{code}", json={"confirm": code})
+    with pool.connection() as c:  # sessions and per-user tools cascade; no trip of this run is left to hold them
+        c.execute("DELETE FROM users WHERE line_user_id LIKE %s", (f"dev:%-{RUN}",))
 
 
 def user(server, name: str) -> TestClient:
@@ -167,7 +171,7 @@ def test_player_is_not_admin(world):
     a = world["a"]
     assert world["bob"].post(f"/api/t/{a}/polls", json={"title": "x"}).status_code == 403
     assert world["bob"].patch(f"/api/t/{a}", json={"name": "hacked"}).status_code == 403
-    assert world["bob"].post(f"/api/t/{a}/roles/reset").status_code == 403
+    assert world["bob"].post(f"/api/t/{a}/roles/shuffle").status_code == 403
 
 
 def test_owner_of_other_trip_is_not_admin_here(world):
@@ -231,14 +235,24 @@ def test_poll_flow_and_isolation(world):
 
     ok(world["dan"].post(f"/api/t/{b}/vote", json={"option_id": opts_b[0]}))
     ok(world["cat"].post(f"/api/t/{b}/vote", json={"option_id": opts_b[0]}))
-    ok(world["ann"].post(f"/api/t/{a}/polls/reset"))
-    assert state(world["cat"], b)["history"], "resetting A's polls must not touch B"
+    assert state(world["cat"], b)["history"]
 
 
 # ---------- bill: flow + cross-trip ids ----------
 
 def ids(c, code):
     return {p["name"]: p["id"] for p in state(c, code)["players"]}
+
+
+def clear_bill(c, code):
+    """There is no "clear the bill" button: the receiver un-marks paid transfers, then the expenses are deleted."""
+    bill = ok(c.get(f"/api/t/{code}/bill"))
+    for tr in bill["transfers"]:
+        if tr["paid"]:
+            ok(c.post(f"/api/t/{code}/bill/paid", json={"from_id": tr["from"], "to_id": tr["to"], "on": False}))
+    for e in bill["expenses"]:
+        ok(c.delete(f"/api/t/{code}/expenses/{e['id']}"))
+    assert ok(c.get(f"/api/t/{code}/bill"))["expenses"] == []
 
 
 def test_bill_flow_and_isolation(world):
@@ -286,8 +300,9 @@ def test_bill_flow_and_isolation(world):
     # a pair that isn't a suggested transfer is refused
     assert world["bob"].post(f"/api/t/{a}/bill/paid", json=for_bob).status_code == 409
 
-    ok(world["ann"].post(f"/api/t/{a}/bill/reset"))
-    assert ok(world["ann"].get(f"/api/t/{a}/bill"))["expenses"] == []
+    assert world["ann"].delete(f"/api/t/{a}/expenses/{eid}").status_code == 409, "paid marks lock the bill"
+    assert world["ann"].post(f"/api/t/{a}/bill/reset").status_code in (404, 405), "no clear-the-bill endpoint"
+    clear_bill(world["ann"], a)
 
 
 def test_bill_big_amounts(world):
@@ -307,7 +322,96 @@ def test_bill_big_amounts(world):
     assert tr["from"] == pb["Dan"] and tr["to"] == pb["Cat"] and tr["amount"] == 30_000_000_00
     ok(world["cat"].post(f"/api/t/{b}/bill/paid", json={"from_id": tr["from"], "to_id": tr["to"], "on": True}))
     assert ok(world["cat"].get(f"/api/t/{b}/bill"))["transfers"][0]["paid"]
-    ok(world["cat"].post(f"/api/t/{b}/bill/reset"))
+    clear_bill(world["cat"], b)
+
+
+# ---------- roles: shuffle ----------
+
+def test_shuffle_roles(server, made):
+    """Roles are dealt out again among the same players; nobody is removed and the bill is untouched."""
+    hal, ivy = user(server, "hal"), user(server, "ivy")
+    s_ = new_trip(made, hal, "Trip S", player="Hal", gender="m")
+    assert hal.post(f"/api/t/{s_}/roles/shuffle").status_code == 409, "one player: nothing to swap"
+    ok(ivy.post(f"/api/t/{s_}/join", json={"name": "Ivy", "gender": "f"}))
+    ps = ids(hal, s_)
+    exp = {"title": "x", "amount": 100, "payer_id": ps["Hal"], "mode": "equal", "shares": {ps["Hal"]: 1, ps["Ivy"]: 1}}
+    ok(hal.post(f"/api/t/{s_}/expenses", json=exp))  # a bill no longer blocks the roles
+
+    def mine():  # roles are private: each player sees only their own
+        return {c: state(c, s_)["me"] for c in (hal, ivy)}
+    ok(ivy.post(f"/api/t/{s_}/flip"))
+    before = mine()
+    assert ivy.post(f"/api/t/{s_}/roles/shuffle").status_code == 403, "admins only"
+    assert ok(hal.post(f"/api/t/{s_}/roles/shuffle"))["changed"] == 2
+    after = mine()
+    assert {c: m["id"] for c, m in after.items()} == {c: m["id"] for c, m in before.items()}, "same players"
+    assert after[hal]["role_id"] == before[ivy]["role_id"] and after[ivy]["role_id"] == before[hal]["role_id"]
+    assert not after[ivy]["flipped"], "a changed card turns face down"
+    assert len(ok(hal.get(f"/api/t/{s_}/bill"))["expenses"]) == 1
+
+    pid = ok(hal.post(f"/api/t/{s_}/polls", json={"title": "กินอะไรดี"}))["id"]
+    for n in ("A", "B"):
+        ok(hal.post(f"/api/t/{s_}/polls/{pid}/options", json={"name": n}))
+    ok(hal.post(f"/api/t/{s_}/polls/{pid}/open"))
+    assert hal.post(f"/api/t/{s_}/roles/shuffle").status_code == 409, "never mid-vote: the weights would change"
+
+
+# ---------- สรุปทริป: donation card ----------
+
+def test_donate(server, made, monkeypatch):
+    eve, fay = user(server, "eve"), user(server, "fay")
+    d = new_trip(made, eve, "Trip D", player="Eve", gender="f")
+    ok(fay.post(f"/api/t/{d}/join", json={"name": "Fay", "gender": "f"}))
+    pd = ids(eve, d)
+    exp = {"title": "x", "amount": 100, "payer_id": pd["Eve"], "mode": "equal", "shares": {pd["Eve"]: 1, pd["Fay"]: 1}}
+    for _ in range(2):
+        ok(eve.post(f"/api/t/{d}/expenses", json=exp))
+    for c in (eve, fay):
+        ok(c.post(f"/api/t/{d}/bill/confirm", json={"on": True}))
+    assert ok(eve.get(f"/api/t/{d}/bill"))["donate"] is None, "needs at least 3 expenses (or 3 opened polls)"
+    # the endpoints follow the card: nothing to answer or scan before it shows
+    assert eve.post(f"/api/t/{d}/donate", json={"answer": "yes"}).status_code == 404
+    assert eve.get(f"/api/t/{d}/donate/qr.svg?a=2000").status_code == 404
+    ok(eve.post(f"/api/t/{d}/expenses", json=exp))  # 3 expenses, but adding one voids every confirmation
+    assert ok(eve.get(f"/api/t/{d}/bill"))["donate"] is None, "only once everyone confirmed the bill"
+    ok(eve.post(f"/api/t/{d}/bill/confirm", json={"on": True}))
+    assert ok(eve.get(f"/api/t/{d}/bill"))["donate"] is None, "Fay hasn't confirmed yet"
+    ok(fay.post(f"/api/t/{d}/bill/confirm", json={"on": True}))
+
+    don = ok(eve.get(f"/api/t/{d}/bill"))["donate"]
+    assert don["players"] == 2 and don["amount"] == 2000 and don["answer"] is None
+    assert ok(fay.get(f"/api/t/{d}/bill"))["donate"] == don, "every player sees it, not only admins"
+    qr = fay.get(don["qr"])
+    assert qr.status_code == 200 and "<svg" in qr.text and "xmlns" in qr.text
+    for bad in (0, 1500, 10_000_00):  # not a multiple of 10 baht / above the trip's player cap
+        assert fay.get(f"/api/t/{d}/donate/qr.svg?a={bad}").status_code == 400
+    outsider = user(server, "gus")
+    assert outsider.get(don["qr"]).status_code == 403
+    assert outsider.post(f"/api/t/{d}/donate", json={"answer": "yes"}).status_code == 403
+
+    total = ok(eve.get(f"/api/t/{d}/bill"))["total"]
+    ok(fay.post(f"/api/t/{d}/donate", json={"answer": "later"}))
+    assert ok(eve.get(f"/api/t/{d}/bill"))["donate"]["answer"] == "later", "the card stays after an answer"
+    ok(eve.post(f"/api/t/{d}/donate", json={"answer": "yes"}))  # "later" can still become "yes"
+    bill = ok(eve.get(f"/api/t/{d}/bill"))
+    assert bill["donate"]["answer"] == "yes"
+    assert bill["total"] == total and bill["all_confirmed"], "answering doesn't touch the bill"
+    for ans in ("yes", "later"):
+        assert fay.post(f"/api/t/{d}/donate", json={"answer": ans}).status_code == 409, "yes is final"
+
+    monkeypatch.setattr("app.main.DONATE_PROMPTPAY", "")  # the kill switch: env removed
+    assert ok(eve.get(f"/api/t/{d}/bill"))["donate"] is None
+    assert eve.get(don["qr"]).status_code == 404
+
+
+def test_promptpay_payload():
+    from app.main import _promptpay_phone, promptpay_payload
+    # whole payload, CRC included (CRC-16/CCITT-FALSE, its check value for "123456789" is 29B1)
+    assert promptpay_payload("0800000000", 2000) == (
+        "00020101021229370016A000000677010111011300668000000005303764540520.005802TH63043639")
+    assert "540550.50" in promptpay_payload("0800000000", 5050)
+    assert _promptpay_phone("+66 80-000-0000") == "0800000000"
+    assert _promptpay_phone("1234567890123") == ""  # not a mobile number: card off
 
 
 # ---------- roles ----------
@@ -488,8 +592,8 @@ def test_option_photos_live_in_s3(server, made):
     assert row2["photo"] is None and row2["photo_key"]
     ok(eve.delete(f"/api/t/{code}/polls/{pid}"))
     key3 = row2["photo_key"]
-    _, _, key4 = draft_with_photo(eve, code, "photos 3")
-    ok(eve.post(f"/api/t/{code}/polls/reset"))
+    pid4, _, key4 = draft_with_photo(eve, code, "photos 3")  # no "clear all polls" any more: one poll at a time
+    ok(eve.delete(f"/api/t/{code}/polls/{pid4}"))
     assert not in_s3(key3) and not in_s3(key4)
     # delete trip -> its files gone
     _, _, key5 = draft_with_photo(eve, code, "photos 4")

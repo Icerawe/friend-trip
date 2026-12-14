@@ -17,6 +17,7 @@ server before they are revealed, so the state endpoint only sends what the calle
 """
 
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -51,6 +52,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
+import segno
 
 from app import storage
 
@@ -63,6 +65,21 @@ LINE_CHANNEL_ID = os.environ.get("LINE_CHANNEL_ID", "")
 LIFF_ID = os.environ.get("LIFF_ID", "")
 # Local dev / tests only: sign in by name without LINE. Never set this on Render.
 DEV_LOGIN = os.environ.get("DEV_LOGIN") == "1"
+# "สรุปทริป" donation prompt in the bill tab. The developer's PromptPay number; empty turns the prompt off.
+def _promptpay_phone(raw: str) -> str:
+    """A Thai mobile number as 0XXXXXXXXX (accepts dashes, spaces, +66 / 66). Anything else turns the card off."""
+    n = "".join(ch for ch in raw if ch.isdigit())
+    if n.startswith("66") and len(n) == 11:
+        n = "0" + n[2:]
+    if raw.strip() and not (len(n) == 10 and n.startswith("0")):
+        print("DONATE_PROMPTPAY is not a Thai mobile number (0XXXXXXXXX): donation card off")
+        return ""
+    return n
+
+
+DONATE_PROMPTPAY = _promptpay_phone(os.environ.get("DONATE_PROMPTPAY", ""))
+DONATE_PER_HEAD = 10_00  # satang
+DONATE_MIN_USE = 3       # asked only once the trip has at least this many opened polls or expenses
 
 # Role presets by trip size: enabled roles, one slot each. "all" = every role at its roles.json count.
 PRESET5 = ["guide", "loan", "rider", "photo", "foodie"]
@@ -871,6 +888,7 @@ def get_bill(r: TripReq = Depends()):
         bill_actor(ctx)
         me = ctx.me
         b = bill_state(cur, ctx.tid)
+        donate = donate_offer(cur, ctx, b)
     players, exps, shares, confirmed, paid = b["players"], b["exps"], b["shares"], b["confirmed"], b["paid"]
     paid_sum, owe_sum, net, involved = b["paid_sum"], b["owe_sum"], b["net"], b["involved"]
     all_ok, transfers = b["all_ok"], b["transfers"]
@@ -896,6 +914,7 @@ def get_bill(r: TripReq = Depends()):
         "locked": bool(paid),
         "uploads": storage.enabled(),
         "transfers": transfers,
+        "donate": donate,
     }
 
 
@@ -1123,19 +1142,100 @@ def mark_paid(body: PayIn, r: TripReq = Depends()):
     return {"ok": True}
 
 
-def bill_in_use(cur, tid: int, pid: uuid.UUID | None = None) -> bool:
-    if pid is None:
-        cur.execute("SELECT EXISTS (SELECT 1 FROM expenses WHERE trip_id = %s) AS x", (tid,))
-    else:
-        cur.execute(
-            """SELECT EXISTS (SELECT 1 FROM expenses WHERE trip_id = %(t)s AND payer_id = %(p)s)
-                   OR EXISTS (SELECT 1 FROM expense_shares WHERE trip_id = %(t)s AND player_id = %(p)s) AS x""",
-            {"t": tid, "p": pid},
-        )
+def bill_in_use(cur, tid: int, pid: uuid.UUID) -> bool:
+    """The player pays for or shares in an expense: removing them would break the bill."""
+    cur.execute(
+        """SELECT EXISTS (SELECT 1 FROM expenses WHERE trip_id = %(t)s AND payer_id = %(p)s)
+               OR EXISTS (SELECT 1 FROM expense_shares WHERE trip_id = %(t)s AND player_id = %(p)s) AS x""",
+        {"t": tid, "p": pid},
+    )
     return cur.fetchone()["x"]
 
 
 # ---------- trip admin: trip, admins, roles ----------
+
+# ---------- "สรุปทริป": donation prompt (docs/spec/donate.md) ----------
+
+def promptpay_payload(phone: str, satang: int) -> str:
+    """EMVCo / Thai QR payload: PromptPay to a mobile number with a fixed amount."""
+    def f(tag: str, val: str) -> str:
+        return f"{tag}{len(val):02d}{val}"
+    target = "0066" + phone[1:] if phone.startswith("0") else phone  # 13 digits for a mobile number
+    body = (f("00", "01") + f("01", "12") + f("29", f("00", "A000000677010111") + f("01", target))
+            + f("53", "764") + f("54", f"{satang // 100}.{satang % 100:02d}") + f("58", "TH") + "6304")
+    crc = 0xFFFF  # CRC-16/CCITT-FALSE over everything up to and including "6304"
+    for byte in body.encode():
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+            crc &= 0xFFFF
+    return body + f"{crc:04X}"
+
+
+def donate_amount(cur, tid: int) -> tuple[int, int]:
+    cur.execute("SELECT count(*) AS n FROM players WHERE trip_id = %s", (tid,))
+    n = cur.fetchone()["n"]
+    return n, n * DONATE_PER_HEAD
+
+
+def donate_offer(cur, ctx: Ctx, b: dict) -> dict | None:
+    """What the "สรุปทริป" card shows to everyone in the trip, or None when it isn't offered: no PromptPay
+    number set, the bill isn't confirmed by everyone yet, or the trip was used too little (fewer than 3 opened
+    polls and fewer than 3 expenses). Once offered it stays, also after an answer ("answer" says which)."""
+    if not DONATE_PROMPTPAY or not b["all_ok"]:
+        return None
+    cur.execute("SELECT count(*) AS n FROM polls WHERE trip_id = %s AND status <> 'draft'", (ctx.tid,))
+    if cur.fetchone()["n"] < DONATE_MIN_USE and len(b["exps"]) < DONATE_MIN_USE:
+        return None
+    n, amount = donate_amount(cur, ctx.tid)
+    if not n:
+        return None
+    return {"players": n, "per_head": DONATE_PER_HEAD, "amount": amount, "answer": ctx.trip["donation"],
+            "qr": f"/api/t/{ctx.trip['code']}/donate/qr.svg?a={amount}"}
+
+
+def need_offer(cur, ctx: Ctx) -> dict:
+    """The donate endpoints work only while the card is offered (same rules as the bill's "donate")."""
+    bill_actor(ctx)
+    offer = donate_offer(cur, ctx, bill_state(cur, ctx.tid)) if DONATE_PROMPTPAY else None
+    if not offer:
+        raise err(404, "ยังไม่มีการ์ดบริจาคในทริปนี้")
+    return offer
+
+
+@t.get("/donate/qr.svg")
+def donate_qr(a: int, r: TripReq = Depends()):
+    """a = the amount the card shows (satang). The QR uses it, not a fresh head count, so the QR always matches
+    the label even if someone joined since; only whole multiples of the per-head amount up to the trip's cap."""
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r)
+        need_offer(cur, ctx)
+        cap = trip_limits(cur, ctx.tid)["players"]
+    if a <= 0 or a % DONATE_PER_HEAD or a > cap * DONATE_PER_HEAD:
+        raise err(400, "ยอดไม่ถูกต้อง รีเฟรชแล้วลองใหม่")
+    amount = a
+    out = io.BytesIO()  # a standalone SVG (with xmlns): svg_inline() can't be shown through <img>
+    segno.make(promptpay_payload(DONATE_PROMPTPAY, amount), error="m").save(out, kind="svg", scale=6, border=2,
+                                                                             xmldecl=False)
+    return Response(out.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+class DonateIn(BaseModel):
+    answer: str = Field(pattern="^(yes|later)$")
+
+
+@t.post("/donate")
+def donate(body: DonateIn, r: TripReq = Depends()):
+    """Anyone in the trip answers the "สรุปทริป" card for the whole trip. Only the answer is kept (the money goes
+    through the QR). "later" can still become "yes"; "yes" is final."""
+    with pool.connection() as c, c.cursor() as cur:
+        ctx = open_trip(cur, r, lock=True)
+        need_offer(cur, ctx)
+        if ctx.trip["donation"] == "yes":
+            raise err(409, "ทริปนี้บริจาคไปแล้ว ขอบคุณค่ะ")
+        cur.execute("UPDATE trips SET donation = %s, donation_at = now() WHERE id = %s", (body.answer, ctx.tid))
+    return {"ok": True}
+
 
 class TripPatchIn(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=60)
@@ -1240,7 +1340,7 @@ def patch_role(rid: str, body: RoleIn, r: TripReq = Depends()):
             return {"ok": True}
         held = holders(cur, ctx.tid)
         if fields.get("enabled") is False and rid in held:
-            raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องรีเซ็ตบทบาทก่อน")
+            raise err(409, "มีคนได้อาชีพนี้แล้ว ปิดไม่ได้ ต้องเอาคนที่ถือบทนี้ออกจากทริปก่อน")
         if "count" in fields and fields["count"] < held.get(rid, 0):
             raise err(409, f"มีคนได้อาชีพนี้แล้ว {held[rid]} คน ลดจำนวนช่องให้น้อยกว่านั้นไม่ได้")
         if "fixed_score" in fields and poll_is_open(cur, ctx.tid):
@@ -1292,33 +1392,36 @@ def preset(body: PresetIn, r: TripReq = Depends()):
         return {"ok": True, "skipped": apply_preset(cur, ctx.tid, body.preset)}
 
 
-@t.post("/roles/reset")
-def reset_roles(r: TripReq = Depends()):
-    """Everyone loses their role and must join again. Past poll results keep their snapshot."""
+@t.post("/roles/shuffle")
+def shuffle_roles(r: TripReq = Depends()):
+    """Deal the roles the players hold out again at random, so that (where possible) nobody keeps theirs.
+    Players, the bill and past votes stay: only players.role_id changes, and a changed card turns face down.
+    The bill points at players, not roles, so it is not involved."""
     with pool.connection() as c, c.cursor() as cur:
         ctx = open_trip(cur, r, lock=True)
         need_admin(ctx)
         if poll_is_open(cur, ctx.tid):
-            raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยรีเซ็ตบทบาท")
-        if bill_in_use(cur, ctx.tid):
-            raise err(409, "ยังมีบิลค้างอยู่ ล้างบิลก่อนแล้วค่อยรีเซ็ตบทบาท")
-        cur.execute("DELETE FROM bill_payments WHERE trip_id = %s", (ctx.tid,))
-        cur.execute("DELETE FROM players WHERE trip_id = %s", (ctx.tid,))
-    return {"ok": True}
-
-
-@t.post("/polls/reset")
-def reset_polls(r: TripReq = Depends()):
-    """End of trip: delete every poll (draft, open, closed) with its options, photos and votes.
-    Players and roles stay; use roles/reset for those."""
-    with pool.connection() as c, c.cursor() as cur:
-        ctx = open_trip(cur, r, lock=True)
-        need_admin(ctx)
-        keys = photo_keys(cur, "p.trip_id = %s", (ctx.tid,))
-        cur.execute("DELETE FROM polls WHERE trip_id = %s", (ctx.tid,))
-        n = cur.rowcount
-    storage.delete(keys)
-    return {"ok": True, "deleted": n}
+            raise err(409, "มีเรื่องที่กำลังโหวตอยู่ ปิดโหวตก่อนแล้วค่อยสลับบทบาท")
+        cur.execute("SELECT id, role_id FROM players WHERE trip_id = %s ORDER BY id", (ctx.tid,))
+        players = cur.fetchall()
+        held = [p["role_id"] for p in players]
+        if len(set(held)) < 2:
+            raise err(409, "ต้องมีผู้เล่นอย่างน้อย 2 คนที่ถือบทต่างกัน ถึงจะสลับได้")
+        rng, best = secrets.SystemRandom(), None
+        for _ in range(200):  # random deals; keep the one where the fewest people keep their role (0 if possible)
+            deal = held[:]
+            rng.shuffle(deal)
+            kept = sum(a == b for a, b in zip(held, deal))
+            if best is None or kept < best[0]:
+                best = (kept, deal)
+            if not kept:
+                break
+        moves = [(str(p["id"]), p["role_id"], role) for p, role in zip(players, best[1]) if role != p["role_id"]]
+        for pid, _, role in moves:
+            cur.execute("UPDATE players SET role_id = %s, flipped = false WHERE id = %s", (role, pid))
+    # the old roles are not stored anywhere else: this log line is how a bad shuffle gets undone by hand
+    print(f"roles/shuffle trip={ctx.trip['code']} " + json.dumps([{"player": a, "from": b, "to": c} for a, b, c in moves]))
+    return {"ok": True, "changed": len(moves)}
 
 
 @t.delete("/players/{pid}")
@@ -1332,7 +1435,7 @@ def kick(pid: uuid.UUID, r: TripReq = Depends()):
         if not cur.fetchone():
             raise err(404, "ไม่มีชื่อนี้แล้ว")
         if bill_in_use(cur, tid, pid):
-            raise err(409, "คนนี้มีรายการในบิล ลบรายการหรือล้างบิลก่อน")
+            raise err(409, "คนนี้มีรายการในบิล ลบหรือแก้รายการนั้นก่อน")
         cur.execute("DELETE FROM bill_payments WHERE trip_id = %(t)s AND (from_id = %(p)s OR to_id = %(p)s)",
                     {"t": tid, "p": pid})
         poll = active_poll(cur, tid)
@@ -1342,22 +1445,6 @@ def kick(pid: uuid.UUID, r: TripReq = Depends()):
         if poll and poll["status"] == "open":
             finish_if_complete(cur, tid, poll["id"])  # the one we were waiting for may have been removed
     return {"ok": True}
-
-
-@t.post("/bill/reset")
-def reset_bill(r: TripReq = Depends()):
-    """End of trip: wipe every expense, confirmation and payment mark, and start bill round +1. Players stay."""
-    with pool.connection() as c, c.cursor() as cur:
-        ctx = open_trip(cur, r, lock=True)
-        need_admin(ctx)
-        tid = ctx.tid
-        cur.execute("DELETE FROM bill_payments WHERE trip_id = %s", (tid,))
-        cur.execute("DELETE FROM bill_confirms WHERE trip_id = %s", (tid,))
-        cur.execute("DELETE FROM expenses WHERE trip_id = %s RETURNING receipt_key", (tid,))
-        keys = [row["receipt_key"] for row in cur.fetchall()]
-        cur.execute("UPDATE trips SET bill_round = bill_round + 1 WHERE id = %s", (tid,))
-    storage.delete(keys)
-    return {"ok": True, "deleted": len(keys)}
 
 
 # ---------- trip admin: polls ----------

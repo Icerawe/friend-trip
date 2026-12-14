@@ -42,11 +42,15 @@ CREATE TABLE IF NOT EXISTS trips (
   score_range int  NOT NULL DEFAULT 5 CHECK (score_range BETWEEN 1 AND 20),
   -- 'random': draw every day. 'fixed': every role keeps roles.fixed_score (admin-editable, seeded from roles.json).
   score_mode  text NOT NULL DEFAULT 'random' CHECK (score_mode IN ('random', 'fixed')),
-  bill_round  int  NOT NULL DEFAULT 1,  -- +1 every time the admin clears the bill; receipt files are grouped by it
+  bill_round  int  NOT NULL DEFAULT 1,  -- receipt files are grouped by it; was +1 per "ล้างบิล" (removed), so now stays 1
   created_by  uuid REFERENCES users(id) ON DELETE SET NULL,
   created_at  timestamptz NOT NULL DEFAULT now(),
   archived_at timestamptz
 );
+
+-- "บริจาค" card in the bill tab (docs/spec/donate.md): one answer for the whole trip, from any member.
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS donation text CHECK (donation IN ('yes', 'later'));
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS donation_at timestamptz;
 
 -- Who may run the trip. The creator is 'owner'; the owner can add 'admin's.
 CREATE TABLE IF NOT EXISTS trip_admins (

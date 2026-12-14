@@ -473,7 +473,7 @@ function poll(force){
     if(e.status!==401)setStatus('ต่อเซิร์ฟเวอร์ไม่ได้: '+e.message,true)});
 }
 /* don't wipe a field the user is typing in */
-function editing(){var a=document.activeElement;return a&&a.closest&&a.closest('main')&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&a.type!=='radio'&&a.type!=='checkbox'&&a.type!=='file'}
+function editing(){var a=document.activeElement;return a&&a.closest&&a.closest('main')&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.type!=='radio'&&a.type!=='checkbox'&&a.type!=='file'}
 document.addEventListener('focusout',function(){setTimeout(function(){if(L.dirty&&!editing()){L.dirty=false;render()}},0)});
 
 /* ---------- derived ---------- */
@@ -525,7 +525,7 @@ function pollAdminHtml(){
   var hist=S.history.length?'<p class="note">ปิดไปแล้ว '+S.history.length+' เรื่อง ดูผลได้ในแท็บโหวต</p>':'';
   if(!P){
     return '<section class="card" data-fold="poll" data-sum="สร้างเรื่องใหม่"><h2>เรื่องที่จะโหวต</h2><p class="note" style="margin:0 0 8px">เปิดโหวตได้ทีละเรื่อง</p>'
-      +'<label class="fld" for="pollTitle" style="display:grid;gap:6px">หัวข้อเรื่องใหม่<input class="in" id="pollTitle" maxlength="80" placeholder="เช่น ทริปปีใหม่ไปไหนดี"></label>'
+      +'<label class="fld" for="pollTitle" style="display:grid;gap:6px">หัวข้อเรื่องใหม่<input class="in" id="pollTitle" maxlength="80" placeholder="เช่น กินอะไรดี"></label>'
       +'<div class="row"><button class="btn primary" id="bNewPoll">สร้างเรื่องใหม่</button></div>'+hist+'</section>';
   }
   var votes=P.vote_count,editable=(P.status==='draft'||P.status==='open')&&!votes,n=S.players.length;
@@ -597,8 +597,8 @@ function renderAdmin(){
    +(tot<S.score_range?'<p class="note warn" role="alert">ที่ในบทบาทมี '+tot+' แต่ทริปวางไว้ '+S.score_range+' คน เปิดบทเพิ่มหรือเพิ่มจำนวนอีก '+(S.score_range-tot)+' ที่</p>'
      :tot>S.score_range?'<p class="note warn" role="alert">ที่ในบทบาทมี '+tot+' เกินที่วางไว้ '+S.score_range+' คน บางบทจะไม่มีใครได้ ปิดบทหรือลดจำนวนลง '+(tot-S.score_range)+' ที่</p>':'')
    +(fixedScores()?'<p class="note">แต่ละบทบาทใช้คะแนนที่ตั้งไว้ในการ์ดตัวละครตลอดทริป</p>':'')
-   +'<div class="row"><button class="btn ghost" id="bResetRoles"'+(busyPoll?' disabled':'')+'>รีเซ็ตบทบาท</button></div>'
-   +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะรีเซ็ตบทบาทได้':'รีเซ็ตแล้วทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่ ผลโหวตเรื่องเก่ายังเก็บไว้')+'</p>'
+   +'<div class="row"><button class="btn ghost" id="bShuffleRoles"'+(busyPoll?' disabled':'')+'>สลับบทบาท</button></div>'
+   +'<p class="note">'+(busyPoll?'ปิดเรื่องที่กำลังโหวตก่อน ถึงจะสลับบทบาทได้':'สุ่มแจกบทที่ทุกคนถืออยู่ใหม่ ทุกคนได้บทใหม่ (ถ้าเป็นไปได้) ผู้เล่น บิล และผลโหวตเรื่องเก่าอยู่ครบ')+'</p>'
    
    +'<h3 style="margin:18px 0 4px">บทบาททั้งหมด</h3>'
    +roles+'</section>';
@@ -634,7 +634,7 @@ function foldCards(v){
     var k=sec.dataset.fold,h=sec.querySelector(':scope>h2');if(!h)return;
     var open=!!F[k]||(k==='trip'&&L.delOpen),b=document.createElement('button');
     b.type='button';b.className='fh';b.dataset.foldk=k;b.setAttribute('aria-expanded',open);
-    b.innerHTML=h.outerHTML+'<small>'+esc(sec.dataset.sum||'')+'</small><span class="chev" aria-hidden="true">▾</span>';
+    b.innerHTML=h.outerHTML+(sec.dataset.sum?'<small>'+esc(sec.dataset.sum)+'</small>':'')+'<span class="chev" aria-hidden="true">▾</span>';  /* no data-sum: title only */
     sec.replaceChild(b,h);if(!open)sec.classList.add('fold-off');
   });
 }
@@ -666,7 +666,6 @@ function tripAdminHtml(mid){
     +'<label class="fld" for="tripTitle" style="display:grid;gap:6px">ชื่อทริป<input class="in" id="tripTitle" maxlength="60" autocomplete="off" value="'+esc(S.trip.name)+'"></label>'
     +(mid||'')
     +'<p class="fld" style="margin-top:14px">แอดมิน</p><div class="plist">'+admins+'</div>';
-  h+='<p class="fld" style="margin-top:14px">จบทริป</p><div class="row" style="margin-top:6px"><button class="btn ghost" id="bResetPolls">ล้างโหวตทั้งหมด</button><button class="btn ghost" id="bResetBill">ล้างบิล</button></div>';
   if(own){
     h+=A.promotable.length
       ?'<p class="note">แตะชื่อเพื่อนเพื่อตั้งเป็นแอดมิน</p><div class="plist">'+A.promotable.map(function(p){return '<button class="who" data-promote="'+esc(p.user_id)+'" data-name="'+esc(p.name)+'" style="cursor:pointer">+ '+esc(p.name)+'</button>'}).join('')+'</div>'
@@ -700,10 +699,7 @@ $('#v-admin').addEventListener('click',function(e){
     if(L.busy)return;L.busy=true;
     api('DELETE',T,{confirm:c}).then(function(){location.href='/'})
       .catch(function(e){L.delErr=e.message;L.busy=false;renderAdmin()});return}
-  if(b.id==='bResetPolls'){if(confirm('ล้างโหวตทั้งหมด? ทุกเรื่อง ผลโหวต และประวัติจะถูกลบถาวร (ผู้เล่นและบทบาทยังอยู่)')&&confirm('ยืนยันอีกครั้ง: ลบประวัติโหวตทั้งหมด ย้อนกลับไม่ได้'))act('POST',T+'/polls/reset');return}
-  if(b.id==='bResetBill'){api('GET',T+'/bill').then(function(B){
-    if(confirm('ล้างบิล? '+B.expenses.length+' รายการ รวม '+baht(B.total)+' บาท จะถูกลบถาวร')&&confirm('ยืนยันอีกครั้ง: ลบบิลทั้งหมด ย้อนกลับไม่ได้'))act('POST',T+'/bill/reset').then(function(){L.bill=null;L.billRaw='';L.bf=null})});return}
-  if(b.id==='bResetRoles'){if(confirm('รีเซ็ตบทบาท? ทุกคนต้องใส่ชื่อและสุ่มบทบาทใหม่'))act('POST',T+'/roles/reset');return}
+  if(b.id==='bShuffleRoles'){if(confirm('สลับบทบาท? ระบบจะสุ่มแจกบทใหม่ให้ทุกคน แล้วทุกคนต้องเปิดการ์ดดูบทใหม่'))act('POST',T+'/roles/shuffle');return}
   if(b.id==='bNewPoll'){var t=$('#pollTitle').value.trim();if(!t){setStatus('ใส่หัวข้อก่อน',true);L.errUntil=Date.now()+3000;return}
     act('POST',T+'/polls',{title:t});return}  /* no starter options: the admin adds them, opening checks for 2+ */
   if(b.id==='bOpenPoll'){act('POST',T+'/polls/'+pid()+'/open');return}
@@ -1289,8 +1285,8 @@ function formHtml(){
   return '<section class="card" data-fold="bform" data-sum="'+(B.locked?'มีคนกดได้รับเงินแล้ว แก้บิลไม่ได้':'จดว่าใครจ่าย หารกับใคร')+'"><h2>'+(f.id?'แก้รายการ':'เพิ่มรายการที่จ่าย')+'</h2>'
     +'<label class="fld" style="display:grid;gap:6px">รายการ<input class="in" data-f="title" maxlength="60" placeholder="เช่น ค่าที่พัก" value="'+esc(f.title)+'"></label>'
     +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">ยอดรวม (บาท)<input class="in" data-f="amount" inputmode="decimal" placeholder="0" value="'+esc(f.amount)+'"></label>'
-    +'<div class="fld" style="display:grid;gap:6px;margin-top:8px">ใครจ่ายก่อน<div class="plist" role="radiogroup">'
-    +P.map(function(p){var on=p.id===f.payer;return '<label class="chip'+(on?' ok':'')+'"><input type="radio" name="bpayer" data-f="payer" value="'+p.id+'"'+(on?' checked':'')+'> '+esc(p.name)+(p.id===B.me?' (คุณ)':'')+'</label>'}).join('')+'</div></div>'
+    +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">ใครจ่ายก่อน<select class="in" data-f="payer">'  /* default: you (newForm) */
+    +P.map(function(p){return '<option value="'+p.id+'"'+(p.id===f.payer?' selected':'')+'>'+esc(p.name)+(p.id===B.me?' (คุณ)':'')+'</option>'}).join('')+'</select></label>'
     +'<div class="row"><button class="btn'+(f.mode==='equal'?' primary':'')+'" data-mode="equal">หารเท่ากัน</button><button class="btn'+(f.mode==='custom'?' primary':'')+'" data-mode="custom">กำหนดเอง</button></div>'
     +'<div style="margin-top:10px">'+split+'</div>'
     +'<label class="fld" style="display:grid;gap:6px;margin-top:8px">โน้ต (ไม่ใส่ก็ได้)<input class="in" data-f="note" maxlength="200" value="'+esc(f.note)+'"></label>'
@@ -1331,14 +1327,34 @@ function expListHtml(){
       +(can?'<div class="row"><button class="btn" data-edit="'+e.id+'">แก้</button><button class="btn ghost" data-delexp="'+e.id+'">ลบ</button></div>':'')+'</details>';
   }).join('')+'</section>';
 }
+/* "บริจาค" donation card (spec name: สรุปทริป) for everyone in the trip, always open, there once the server offers it (docs/spec/donate.md).
+   The answer is per trip: 'yes' turns the buttons into a thank-you, 'later' only hides "ไว้ทริปหน้า". L.dn==='confirm': confirm box open */
+function donateHtml(){
+  var D=L.bill.donate;if(!D)return '';
+  var h='<section class="card" id="donateCard"><h2>บริจาค</h2>'
+    +'<p style="margin:0 0 10px">หนูขอคนละ <b>'+baht(D.per_head)+'</b> บาทได้ไหม เป็นกำลังใจให้ผู้พัฒนา 🙏</p>'
+    +'<div style="display:grid;justify-items:center;gap:4px"><img src="'+esc(D.qr)+'" alt="QR พร้อมเพย์ '+baht(D.amount)+' บาท" width="220" height="220" style="background:#fff;border:2px solid var(--ink);border-radius:12px">'
+    +'<b>'+baht(D.amount)+' บาท</b></div>';
+  if(D.answer==='yes')return h+'<p class="note" style="text-align:center">ขอบคุณมากค่ะ 💛</p></section>';
+  if(L.dn==='confirm')return h+'<div class="msg" style="margin-top:12px"><p style="margin:0 0 8px">โอนตาม QR แล้วใช่ไหมคะ ขอบคุณมากเลย 💛</p>'
+    +'<div class="row"><button class="btn primary" id="bDnYes"'+(L.dnBusy?' disabled':'')+'>ยืนยัน โอนแล้ว</button><button class="btn ghost" id="bDnBack">ยกเลิก</button></div></div></section>';
+  return h+'<div class="row" style="margin-top:12px">'+(D.answer==='later'?'':'<button class="btn ghost" id="bDnLater"'+(L.dnBusy?' disabled':'')+'>ไว้ทริปหน้า</button>')
+    +'<button class="btn primary" id="bDnGo">เอาไปเลย (บริจาค)</button></div></section>';
+}
+function donateAnswer(ans){
+  if(L.dnBusy)return;L.dnBusy=true;renderBill();
+  billAct('POST',T+'/donate',{answer:ans}).then(function(){
+    L.dn=null;setStatus(ans==='later'?'ไว้เจอกันทริปหน้านะคะ':'ขอบคุณมากค่ะ 💛');L.errUntil=Date.now()+4000;
+  },function(){}).then(function(){L.dnBusy=false;renderBill()});
+}
 function renderBill(){
   var v=$('#v-bill');
   if(!S.me){v.innerHTML='<section class="card"><h2>คิดเงิน</h2><p class="note">เข้าทริปที่แท็บโหวตก่อน แล้วค่อยมาบันทึกค่าใช้จ่าย</p><div class="row"><button class="btn primary" data-tab="play">ไปแท็บโหวต</button></div></section>';return}
   if(!L.bill){v.innerHTML='<section class="card"><p class="note">กำลังโหลด…</p></section>';loadBill();return}
   if(!L.bf)L.bf=newForm();
-  /* add form first (folded until tapped, open while editing), totals always open, then the list */
+  /* donation card first (only once everyone confirmed the bill), then the add form (folded until tapped, open while editing), totals always open, then the list */
   var F=L.fold||(L.fold={});if(L.bf.id)F.bform=true;
-  v.innerHTML=formHtml()+summaryHtml()+expListHtml();foldCards(v);
+  v.innerHTML=donateHtml()+formHtml()+summaryHtml()+expListHtml();foldCards(v);
 }
 function saveExp(){
   var f=L.bf,amt=toSat(f.amount),shares={};
@@ -1378,6 +1394,10 @@ $('#v-bill').addEventListener('click',function(e){
   var f=L.bf;
   if(b.dataset.foldk){var F=L.fold||(L.fold={});F[b.dataset.foldk]=!(b.getAttribute('aria-expanded')==='true');renderBill();var n=$('[data-foldk="'+b.dataset.foldk+'"]');if(n)n.focus();return}
   if(b.dataset.mode){f.mode=b.dataset.mode;renderBill();return}
+  if(b.id==='bDnGo'){L.dn='confirm';renderBill();return}
+  if(b.id==='bDnBack'){L.dn=null;renderBill();return}
+  if(b.id==='bDnLater'){donateAnswer('later');return}
+  if(b.id==='bDnYes'){donateAnswer('yes');return}
   if(b.id==='bSaveExp'){saveExp();return}
   if(b.id==='bCancelExp'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);L.bf=newForm();renderBill();return}
   if(b.id==='bDropReceipt'){if(f.fileUrl)URL.revokeObjectURL(f.fileUrl);f.file=null;f.fileUrl='';f.dropReceipt=!!f.receipt;renderBill();return}
