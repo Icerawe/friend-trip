@@ -1256,14 +1256,17 @@ def patch_trip(body: TripPatchIn, r: TripReq = Depends()):
             if poll_is_open(cur, tid):
                 raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยเปลี่ยนวิธีให้คะแนน")
             cur.execute("UPDATE trips SET score_mode = %s WHERE id = %s", (body.score_mode, tid))
-        if body.score_range is not None:
+        if body.score_range is not None and body.score_range != ctx.trip["score_range"]:
+            # In random mode the range sets the daily draw: never change it while a poll is open, so a
+            # vote keeps one set of weights (same rule as score_mode / fixed_score). Fixed mode only uses
+            # it as the planned headcount, so it stays editable there.
+            random_mode = (body.score_mode or ctx.trip["score_mode"]) == "random"
+            if random_mode and poll_is_open(cur, tid):
+                raise err(409, "มีเรื่องเปิดโหวตอยู่ ปิดโหวตก่อนแล้วค่อยเปลี่ยนจำนวนคน (ใช้กำหนดช่วงคะแนนสุ่ม)")
             cur.execute("UPDATE trips SET score_range = %s WHERE id = %s", (body.score_range, tid))
-            # Re-draw today's scores with the new range, unless a poll is open: then the range waits
-            # for the next draw so the open vote keeps one set of weights.
-            if not poll_is_open(cur, tid):
+            if random_mode:  # redraw today's scores with the new range on the next request
                 cur.execute(f"DELETE FROM daily_scores WHERE trip_id = %s AND day = {TODAY}", (tid,))
-                return {"ok": True, "redrawn": True}
-    return {"ok": True, "redrawn": False}
+    return {"ok": True}
 
 
 class DeleteTripIn(BaseModel):
