@@ -436,6 +436,48 @@ def test_only_own_score_today(world):
         assert all("fixed_score" in r for r in st["roles"])
 
 
+def test_score_range_locked_while_poll_open(server, made):
+    """Random mode: the range sets the daily draw, so it can't change mid-vote. Fixed mode: just a headcount."""
+    jo, kim = user(server, "jo"), user(server, "kim")
+    code = new_trip(made, jo, "Trip R", player="Jo", gender="m")
+    ok(kim.post(f"/api/t/{code}/join", json={"name": "Kim", "gender": "f"}))
+
+    def mark_today():
+        """Stamp today's scores with 99 (outside any range): still 99 later means they were not redrawn."""
+        with pool.connection() as c:
+            c.execute("""UPDATE daily_scores SET score = 99 WHERE day = (now() AT TIME ZONE 'Asia/Bangkok')::date
+                         AND trip_id = (SELECT id FROM trips WHERE code = %s)""", (code,))
+
+    def marked() -> bool:
+        with pool.connection() as c:
+            return c.execute("""SELECT bool_and(score = 99) AS x FROM daily_scores
+                                WHERE day = (now() AT TIME ZONE 'Asia/Bangkok')::date
+                                  AND trip_id = (SELECT id FROM trips WHERE code = %s)""", (code,)).fetchone()["x"]
+
+    state(jo, code)  # draws today's scores
+    mark_today()
+    ok(jo.patch(f"/api/t/{code}", json={"score_range": 8}))  # no poll open: allowed, and redrawn
+    st = state(jo, code)
+    assert st["score_range"] == 8 and not marked()
+    assert all(-4 <= r["score"] <= 8 for r in st["roles"] if r["score"] is not None), "drawn in -N + N/2 .. N"
+
+    make_open_poll(jo, code)
+    mark_today()
+    r = jo.patch(f"/api/t/{code}", json={"name": "Renamed", "score_range": 10})
+    assert r.status_code == 409, r.text
+    st = state(jo, code)
+    assert st["score_range"] == 8 and st["trip"]["name"] == "Trip R", "refused PATCH saves nothing"
+    assert marked(), "mid-vote weights untouched"
+    ok(jo.patch(f"/api/t/{code}", json={"score_range": 8}))  # same value: no-op, no redraw
+    ok(jo.patch(f"/api/t/{code}", json={"name": "Trip R2"}))  # other fields still editable
+    assert marked()
+
+    with pool.connection() as c:  # fixed mode, set directly: switching mode mid-vote is refused by design
+        c.execute("UPDATE trips SET score_mode = 'fixed' WHERE code = %s", (code,))
+    ok(jo.patch(f"/api/t/{code}", json={"score_range": 10}))  # fixed: range is only the headcount
+    assert state(jo, code)["score_range"] == 10 and marked()
+
+
 def test_kick_player_of_other_trip(world):
     dan_id = state(world["dan"], world["b"])["me"]["id"]
     assert world["ann"].delete(f"/api/t/{world['a']}/players/{dan_id}").status_code == 404
