@@ -72,12 +72,12 @@ def _promptpay_phone(raw: str) -> str:
     if n.startswith("66") and len(n) == 11:
         n = "0" + n[2:]
     if raw.strip() and not (len(n) == 10 and n.startswith("0")):
-        print("DONATE_PROMPTPAY is not a Thai mobile number (0XXXXXXXXX): donation card off")
+        print("PROMPTPAY_ID is not a Thai mobile number (0XXXXXXXXX): donation card off")
         return ""
     return n
 
 
-DONATE_PROMPTPAY = _promptpay_phone(os.environ.get("DONATE_PROMPTPAY", ""))
+PROMPTPAY_ID = _promptpay_phone(os.environ.get("PROMPTPAY_ID", ""))
 DONATE_PER_HEAD = 10_00  # satang
 DONATE_MIN_USE = 3       # asked only once the trip has at least this many opened polls or expenses
 
@@ -1182,7 +1182,7 @@ def donate_offer(cur, ctx: Ctx, b: dict) -> dict | None:
     """What the "สรุปทริป" card shows to everyone in the trip, or None when it isn't offered: no PromptPay
     number set, the bill isn't confirmed by everyone yet, or the trip was used too little (fewer than 3 opened
     polls and fewer than 3 expenses). Once offered it stays, also after an answer ("answer" says which)."""
-    if not DONATE_PROMPTPAY or not b["all_ok"]:
+    if not PROMPTPAY_ID or not b["all_ok"]:
         return None
     cur.execute("SELECT count(*) AS n FROM polls WHERE trip_id = %s AND status <> 'draft'", (ctx.tid,))
     if cur.fetchone()["n"] < DONATE_MIN_USE and len(b["exps"]) < DONATE_MIN_USE:
@@ -1197,7 +1197,7 @@ def donate_offer(cur, ctx: Ctx, b: dict) -> dict | None:
 def need_offer(cur, ctx: Ctx) -> dict:
     """The donate endpoints work only while the card is offered (same rules as the bill's "donate")."""
     bill_actor(ctx)
-    offer = donate_offer(cur, ctx, bill_state(cur, ctx.tid)) if DONATE_PROMPTPAY else None
+    offer = donate_offer(cur, ctx, bill_state(cur, ctx.tid)) if PROMPTPAY_ID else None
     if not offer:
         raise err(404, "ยังไม่มีการ์ดบริจาคในทริปนี้")
     return offer
@@ -1215,7 +1215,7 @@ def donate_qr(a: int, r: TripReq = Depends()):
         raise err(400, "ยอดไม่ถูกต้อง รีเฟรชแล้วลองใหม่")
     amount = a
     out = io.BytesIO()  # a standalone SVG (with xmlns): svg_inline() can't be shown through <img>
-    segno.make(promptpay_payload(DONATE_PROMPTPAY, amount), error="m").save(out, kind="svg", scale=6, border=2,
+    segno.make(promptpay_payload(PROMPTPAY_ID, amount), error="m").save(out, kind="svg", scale=6, border=2,
                                                                              xmldecl=False)
     return Response(out.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 

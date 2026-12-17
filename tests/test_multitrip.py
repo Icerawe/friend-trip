@@ -11,7 +11,7 @@ import uuid
 import pytest
 
 os.environ["DEV_LOGIN"] = "1"  # before app.main is imported
-os.environ["DONATE_PROMPTPAY"] = "0800000000"  # turns the "สรุปทริป" donation card on
+os.environ["PROMPTPAY_ID"] = "0800000000"  # turns the "สรุปทริป" donation card on
 
 from dotenv import load_dotenv  # noqa: E402
 
@@ -399,7 +399,7 @@ def test_donate(server, made, monkeypatch):
     for ans in ("yes", "later"):
         assert fay.post(f"/api/t/{d}/donate", json={"answer": ans}).status_code == 409, "yes is final"
 
-    monkeypatch.setattr("app.main.DONATE_PROMPTPAY", "")  # the kill switch: env removed
+    monkeypatch.setattr("app.main.PROMPTPAY_ID", "")  # the kill switch: env removed
     assert ok(eve.get(f"/api/t/{d}/bill"))["donate"] is None
     assert eve.get(don["qr"]).status_code == 404
 

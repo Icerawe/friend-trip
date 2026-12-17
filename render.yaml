@@ -27,7 +27,7 @@ services:
         sync: false
       - key: S3_REGION
         value: ap-southeast-1
-      - key: DONATE_PROMPTPAY
+      - key: PROMPTPAY_ID
         sync: false
       - key: S3_BUCKET
         value: friend-trip-prod
