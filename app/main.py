@@ -489,7 +489,8 @@ def start_session(cur, request: Request, response: Response, line_sub: str, name
 
 
 def user_out(u: dict) -> dict:
-    return {"id": str(u["id"]), "name": u["display_name"], "picture": u["picture_url"],
+    """The signed-in user, for themselves only (lineSub: the page checks it against the browser's LINE account)."""
+    return {"id": str(u["id"]), "lineSub": u["line_user_id"], "name": u["display_name"], "picture": u["picture_url"],
             "tier": u["tier"], "limits": limits(u["tier"])}
 
 

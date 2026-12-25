@@ -107,6 +107,11 @@ def test_me_lists_only_own_trips(world):
     assert world["a"] in codes and world["b"] not in codes
 
 
+def test_me_has_line_sub(world):
+    """The page compares it with the LINE account of the browser to refresh a changed name / picture."""
+    assert ok(world["bob"].get("/api/me"))["user"]["lineSub"] == f"dev:bob-{RUN}"
+
+
 def test_players_are_per_trip(world):
     names = {p["name"] for p in state(world["cat"], world["b"])["players"]}
     assert names == {"Cat", "Dan"}

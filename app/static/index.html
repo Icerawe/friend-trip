@@ -74,6 +74,7 @@ p{margin:0}
 .brand a{display:block;flex:none}
 .me{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;max-width:40%}
 .me img{width:32px;height:32px;border-radius:50%;border:2px solid var(--ink);object-fit:cover}
+.me .ph{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;border-radius:50%;border:2px solid var(--ink);background:var(--paper)}
 .me span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .me[hidden]{display:none}
 .tabs[hidden]{display:none}
@@ -1581,9 +1582,11 @@ function fatal(msg,home){
   v.innerHTML='<div class="msg bad" style="max-width:520px;margin:16px auto 0">'+esc(msg)+'</div>'
     +'<div class="row" style="justify-content:center">'+(home?'<a class="btn" href="/">ไปหน้าทริปของฉัน</a>':'<button class="btn primary" onclick="location.reload()">ลองใหม่</button>')+'</div>';
 }
+function userInitial(){return '<span class="ph" aria-hidden="true">'+esc((USER.name||'?').charAt(0))+'</span>'}
 function showUser(){
   var u=$('#hUser');if(!USER){u.hidden=true;return}
-  u.hidden=false;u.innerHTML=(USER.picture?'<img src="'+esc(USER.picture)+'" alt="">':'')+'<span>'+esc(USER.name)+'</span>';
+  u.hidden=false;u.innerHTML=(USER.picture?'<img src="'+esc(USER.picture)+'" alt="">':userInitial())+'<span>'+esc(USER.name)+'</span>';
+  var im=u.querySelector('img');if(im)im.onerror=function(){im.outerHTML=userInitial()};  /* LINE deletes the old file when the picture changes */
 }
 function tripHeader(){
   $('#hTitle').textContent=S.trip.name;$('#hSub').textContent='ทริปป่วน · รหัสทริป '+S.trip.code;
@@ -1621,6 +1624,17 @@ function signIn(){
   if(!tok){again();return}
   return api('POST','/api/auth/line',{id_token:tok}).then(function(j){USER=j.user;start()},again);
 }
+/* already signed in by cookie: the account must be the LINE account of this browser, and its name/picture must be
+   LINE's current ones (they only get saved at sign-in; an old picture URL 404s once changed) */
+function syncLine(){
+  var dt=LIFF&&LIFF.isLoggedIn()&&LIFF.getDecodedIDToken()||{},tok=dt.sub&&LIFF.getIDToken();
+  if(!tok){start();return}
+  if(dt.sub!==USER.lineSub)return signIn();
+  var stale=(dt.picture&&dt.picture!==USER.picture)||(dt.name&&dt.name.slice(0,60)!==USER.name);
+  if(!stale){start();return}
+  /* refused (e.g. an expired token): the session still works, carry on with what is saved */
+  return api('POST','/api/auth/line',{id_token:tok}).then(function(j){USER=j.user},function(){}).then(start);
+}
 function start(){
   sessionStorage.removeItem('ft_relogin');showUser();
   if(!CODE){$('#v-home').hidden=false;loadHome();return}
@@ -1637,7 +1651,7 @@ function start(){
 }
 api('GET','/api/config').then(function(c){CFG=c;if(CFG.liff_id&&!CFG.dev_login)return initLiff()})
   .then(function(){return api('GET','/api/me').then(function(j){USER=j.user;HOME=j;return true},function(e){if(e.status===401)return false;throw e})})
-  .then(function(ok){if(ok)start();else signIn()})
+  .then(function(ok){return ok?syncLine():signIn()})
   .catch(function(e){fatal('เปิดแอปไม่ได้: '+e.message)});
 })();
 </script>
